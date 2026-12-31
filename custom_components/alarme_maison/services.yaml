@@ -23,3 +23,18 @@ arm:
       default: false
       selector:
         boolean:
+test:
+  target:
+    entity:
+      integration: alarme_maison
+      domain: alarm_control_panel
+  fields:
+    active:
+      required: true
+      default: true
+      selector:
+        boolean:
+    code:
+      selector:
+        text:
+          type: password

@@ -15,6 +15,7 @@ const ERRORS = {
   locked: "Trop d'essais. Réessaie dans {seconds} s",
   not_allowed: "{name} n'a pas ce droit",
   sensors_open: "Pas fermé : {sensors}",
+  test_disarm_first: "Désarme l'alarme avant de tester",
 };
 const IDLE_MS = 30000;
 
@@ -74,6 +75,13 @@ const STYLE = `
   .msg ha-icon { flex: none; color: var(--warning-color, #ffa600); }
   .msg.error ha-icon { color: var(--error-color, #db4437); }
   .msg div { overflow-wrap: anywhere; }
+  ul { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+  li { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 16px; line-height: 20px; color: var(--primary-text-color); }
+  li ha-icon { flex: none; color: var(--secondary-text-color); }
+  li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  li small { flex: none; font-size: 14px; color: var(--secondary-text-color); }
+  li.ok ha-icon { color: var(--success-color, #43a047); }
+  li.bad ha-icon { color: var(--error-color, #db4437); }
   .history { border-top: 1px solid var(--divider-color); padding-top: 8px; }
   .history .line { min-height: 44px; }
   .history .line span { font-size: 14px; color: var(--secondary-text-color); }
@@ -196,7 +204,7 @@ class AlarmeMaisonCard extends HTMLElement {
     }
     const key = JSON.stringify([
       phase, attrs.modes, attrs.triggered_by, attrs.refused_by, attrs.bypassed, attrs.changed_by,
-      attrs.code_format, attrs.code_arm_required, attrs.deadline, attrs.history, this._all,
+      attrs.code_format, attrs.code_arm_required, attrs.deadline, attrs.history, this._all, attrs.test, attrs.silent,
       this._target, this._error, this._blocked && this._blocked.text, this._busy,
     ]);
     if (!force && key === this._key) return;
@@ -225,6 +233,7 @@ class AlarmeMaisonCard extends HTMLElement {
     const modes = attrs.modes || [];
     const mode = modes.find((m) => m.key === (attrs.mode || phase));
     const modeName = mode ? mode.name : "";
+    const test = phase === "disarmed" ? attrs.test : null;
     const by = attrs.changed_by ? `par ${attrs.changed_by}` : "";
     const cls = phase.startsWith("armed_") ? "armed" : phase;
     const view = {
@@ -237,6 +246,10 @@ class AlarmeMaisonCard extends HTMLElement {
         this._cause((attrs.triggered_by || []).map((id) => this._name(id))),
       ],
     }[cls] || ["mdi:shield", phase, ""];
+    if (test) {
+      view.splice(0, 3, "mdi:clipboard-check-outline", "Test des capteurs",
+        `${test.seen.length} sur ${test.sensors.length} · fin à ${this._date(test.until).slice(-5)}`);
+    }
 
     const parts = [];
     const countdown = attrs.deadline && (cls === "arming" || cls === "pending");
@@ -254,14 +267,36 @@ class AlarmeMaisonCard extends HTMLElement {
     if (cls === "armed" && (attrs.bypassed || []).length) {
       parts.push(this._msg(`Ignoré tant que ce n'est pas au repos : ${this._names(attrs.bypassed)}`));
     }
-    if (cls === "disarmed") parts.push(this._disarmed(attrs, modes));
+    if (cls !== "disarmed" && (attrs.silent || []).length) {
+      parts.push(this._msg(`Ne répond plus : ${this._names(attrs.silent)}`, true));
+    }
+    if (test) parts.push(this._test(test));
+    else if (cls === "disarmed") parts.push(this._disarmed(attrs, modes));
     else if (attrs.code_format) parts.push(this._pad("Code pour désarmer", false));
     else {
       parts.push(this._errorHtml());
       parts.push(`<button class="primary wide" data-k="disarm" ${this._busy ? "disabled" : ""}>Désarmer</button>`);
     }
-    if (cls !== "triggered" && cls !== "pending" && !this._target) parts.push(this._history(attrs.history || []));
+    if (cls !== "triggered" && cls !== "pending" && !this._target && !test) parts.push(this._history(attrs.history || []));
     return `<ha-card tabindex="-1" class="${cls}">${parts.join("")}</ha-card>`;
+  }
+
+  // Ce qui reste à essayer d'abord : la liste se vide en faisant le tour.
+  _test(test) {
+    const seen = new Set(test.seen);
+    const rows = [...test.sensors].sort((a, b) => seen.has(a) - seen.has(b)).map((id) => {
+      const s = this._hass.states[id];
+      const mute = !s || s.state === "unavailable" || s.state === "unknown";
+      const [icon, cls, label] = seen.has(id)
+        ? ["mdi:check-circle", "ok", "Vu"]
+        : mute
+          ? ["mdi:alert-circle", "bad", "Ne répond pas"]
+          : ["mdi:circle-outline", "", "À essayer"];
+      return `<li class="${cls}"><ha-icon icon="${icon}"></ha-icon><span>${esc(this._name(id))}</span><small>${label}</small></li>`;
+    });
+    return `<div class="sub">Ouvre chaque porte et fenêtre, passe devant chaque détecteur. Pendant le test, rien ne sonne, même la fumée.</div>
+      ${this._errorHtml()}<ul>${rows.join("")}</ul>
+      <button class="primary wide" data-k="test-stop" ${this._busy ? "disabled" : ""}>Terminer le test</button>`;
   }
 
   _disarmed(attrs, modes) {
@@ -273,6 +308,7 @@ class AlarmeMaisonCard extends HTMLElement {
         <button class="primary wide" data-k="force" ${this._busy ? "disabled" : ""}>Armer quand même</button>
         <button class="link" data-k="cancel">Annuler</button>`;
     }
+    if (this._target === "test") return this._pad("Tester les capteurs", true);
     if (this._target) {
       const mode = modes.find((m) => m.key === this._target) || { name: "", open: [] };
       const open = (mode.open || []).length ? this._msg(`Ouvert : ${this._names(mode.open)}`) : "";
@@ -289,7 +325,8 @@ class AlarmeMaisonCard extends HTMLElement {
           <ha-icon icon="${ICONS[m.key] || "mdi:shield"}"></ha-icon><span>${esc(m.name)}</span>
           <small>${n ? `${n} ouvert${n > 1 ? "s" : ""}` : "Prêt"}</small></button>`;
       })
-      .join("")}</div>${missing.length ? this._msg(`Ne répond pas : ${this._names(missing)}`) : ""}`;
+      .join("")}</div>${missing.length ? this._msg(`Ne répond pas : ${this._names(missing)}`) : ""}
+      <button class="link" data-k="test" ${this._busy ? "disabled" : ""}>Tester les capteurs</button>`;
   }
 
   // Le premier capteur est celui qui a fait partir l'alarme.
@@ -399,8 +436,18 @@ class AlarmeMaisonCard extends HTMLElement {
       if (!this._digits) return;
       const code = this._digits;
       this._digits = "";
-      if (this._target) this._arm(this._target, code);
+      if (this._target === "test") this._setTest(true, code);
+      else if (this._target) this._arm(this._target, code);
       else this._disarm(code);
+    } else if (k === "test") {
+      this._error = "";
+      if (this._state.attributes.code_format) {
+        this._target = "test";
+        this._render();
+        this.shadowRoot.querySelector("ha-card").focus({ preventScroll: true });
+      } else this._setTest(true);
+    } else if (k === "test-stop") {
+      this._setTest(false);
     } else if (k === "history") {
       this._all = !this._all;
       this._render();
@@ -431,6 +478,10 @@ class AlarmeMaisonCard extends HTMLElement {
       this._target = null;
       return true;
     });
+  }
+
+  _setTest(active, code) {
+    return this._call("alarme_maison", "test", code ? { active, code } : { active });
   }
 
   _disarm(code) {

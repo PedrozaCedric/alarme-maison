@@ -16,7 +16,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
     SubentryFlowResult,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.script import async_validate_actions_config
 
@@ -24,11 +24,17 @@ from .codes import hash_code, verify_code
 from .const import (
     CONF_ACTIONS,
     CONF_ALWAYS,
+    CONF_ATTEMPTS,
+    CONF_BACKUP,
+    CONF_CAMERA,
     CONF_CAN_ARM,
     CONF_CAN_DISARM,
     CONF_CODE,
     CONF_CODE_TO_ARM,
+    CONF_CONFIRM,
+    CONF_CONFIRM_WINDOW,
     CONF_DELAYED,
+    CONF_DURESS,
     CONF_ENTRY_DELAY,
     CONF_EVENTS,
     CONF_EXIT_DELAY,
@@ -41,6 +47,8 @@ from .const import (
     CONF_PERSONAL,
     CONF_PHONE,
     CONF_SALT,
+    CONF_SENSORS,
+    CONF_SILENT,
     CONF_TRIGGER_TIME,
     CONF_USER,
     DOMAIN,
@@ -48,6 +56,7 @@ from .const import (
     MODES,
     NO_USER,
     SUB_ACTION,
+    SUB_CAMERA,
     SUB_CODE,
     SUB_MODE,
 )
@@ -61,16 +70,30 @@ TEXT = selector.TextSelector()
 BOOL = selector.BooleanSelector()
 
 
-def _seconds(maximum: int) -> selector.NumberSelector:
+def _number(minimum: int, maximum: int, unit: str | None) -> selector.NumberSelector:
     return selector.NumberSelector(
         selector.NumberSelectorConfig(
-            min=0,
+            min=minimum,
             max=maximum,
             step=1,
-            unit_of_measurement="s",
             mode=selector.NumberSelectorMode.BOX,
+            **({"unit_of_measurement": unit} if unit else {}),
         )
     )
+
+
+def _seconds(maximum: int, minimum: int = 0) -> selector.NumberSelector:
+    return _number(minimum, maximum, "s")
+
+
+async def _active_users(hass: HomeAssistant) -> dict[str, str]:
+    """Utilisateurs de Home Assistant, triés par nom."""
+    users = {
+        user.id: user.name or user.id
+        for user in await hass.auth.async_get_users()
+        if user.is_active and not user.system_generated
+    }
+    return dict(sorted(users.items(), key=lambda u: u[1].lower()))
 
 
 def _select(
@@ -126,7 +149,7 @@ class AlarmeConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Modes, codes et actions."""
-        return {SUB_MODE: ModeFlow, SUB_CODE: CodeFlow, SUB_ACTION: ActionFlow}
+        return {SUB_MODE: ModeFlow, SUB_CODE: CodeFlow, SUB_CAMERA: CameraFlow, SUB_ACTION: ActionFlow}
 
 
 class AlarmeOptionsFlow(OptionsFlow):
@@ -136,13 +159,41 @@ class AlarmeOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Formulaire unique."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            if len(user_input.get(CONF_CONFIRM, [])) == 1:
+                errors[CONF_CONFIRM] = "confirm_two"
+            else:
+                return self.async_create_entry(data=user_input)
+        users = await _active_users(self.hass)
+        values = user_input or self.config_entry.options
+        # Un compte supprimé ne doit pas bloquer le formulaire.
+        values = {
+            **values,
+            CONF_BACKUP: [u for u in values.get(CONF_BACKUP, []) if u in users],
+        }
+        schema = GENERAL_SCHEMA.extend(
+            {
+                vol.Required(CONF_ATTEMPTS, default=3): _number(1, 10, None),
+                vol.Optional(CONF_BACKUP, default=[]): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(value=user_id, label=name)
+                            for user_id, name in users.items()
+                        ],
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Required(CONF_SILENT, default=5): _number(0, 1440, "min"),
+                vol.Optional(CONF_CONFIRM, default=[]): SENSORS,
+                vol.Required(CONF_CONFIRM_WINDOW, default=30): _seconds(600, 5),
+            }
+        )
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                GENERAL_SCHEMA, self.config_entry.options
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, values),
+            errors=errors,
         )
 
 
@@ -250,23 +301,16 @@ class ModeFlow(_Flow):
 class CodeFlow(_Flow):
     """Un code, lié ou non à un utilisateur Home Assistant."""
 
-    async def _users(self) -> dict[str, str]:
-        return {
-            user.id: user.name or user.id
-            for user in await self.hass.auth.async_get_users()
-            if user.is_active and not user.system_generated
-        }
-
     def _suggest(self, values):
         # Le code saisi n'est jamais renvoyé à l'écran.
         return {k: v for k, v in values.items() if k != CONF_CODE}
 
     async def _schema(self, current: ConfigSubentry | None) -> vol.Schema:
-        users = await self._users()
+        users = await _active_users(self.hass)
         options = [
             *(
                 selector.SelectOptionDict(value=user_id, label=name)
-                for user_id, name in sorted(users.items(), key=lambda u: u[1].lower())
+                for user_id, name in users.items()
             ),
             selector.SelectOptionDict(value=NO_USER, label="— Aucun compte —"),
         ]
@@ -288,6 +332,7 @@ class CodeFlow(_Flow):
                 code_key(CONF_CODE): code_selector,
                 vol.Required(CONF_CAN_ARM, default=True): BOOL,
                 vol.Required(CONF_CAN_DISARM, default=True): BOOL,
+                vol.Required(CONF_DURESS, default=False): BOOL,
             }
         )
 
@@ -298,13 +343,14 @@ class CodeFlow(_Flow):
             if user_id == NO_USER:
                 errors[CONF_NAME] = "name_required"
             else:
-                name = (await self._users()).get(user_id, "")
+                name = (await _active_users(self.hass)).get(user_id, "")
 
         code = (values.get(CONF_CODE) or "").strip()
         data = {
             CONF_USER: user_id,
             CONF_CAN_ARM: values[CONF_CAN_ARM],
-            CONF_CAN_DISARM: values[CONF_CAN_DISARM],
+            CONF_CAN_DISARM: values[CONF_CAN_DISARM] or values[CONF_DURESS],
+            CONF_DURESS: values[CONF_DURESS],
         }
         if not code and current:
             data[CONF_SALT] = current.data[CONF_SALT]
@@ -327,6 +373,29 @@ class CodeFlow(_Flow):
             else:
                 data[CONF_SALT], data[CONF_HASH] = hashed
         return name, data
+
+
+class CameraFlow(_Flow):
+    """Une caméra, montrée pendant l'appel quand un de ses capteurs se déclenche."""
+
+    async def _schema(self, current: ConfigSubentry | None) -> vol.Schema:
+        return vol.Schema(
+            {
+                vol.Required(CONF_CAMERA): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="camera")
+                ),
+                vol.Required(CONF_SENSORS, default=[]): SENSORS,
+            }
+        )
+
+    async def _convert(self, current, values, errors):
+        if not values[CONF_SENSORS]:
+            errors[CONF_SENSORS] = "no_sensor"
+        taken = {e for sub in self._siblings(current) for e in sub.data[CONF_SENSORS]}
+        if taken & set(values[CONF_SENSORS]):
+            errors[CONF_SENSORS] = "sensor_has_camera"
+        state = self.hass.states.get(values[CONF_CAMERA])
+        return state.name if state else values[CONF_CAMERA], dict(values)
 
 
 class ActionFlow(_Flow):

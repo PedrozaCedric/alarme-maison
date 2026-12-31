@@ -30,16 +30,28 @@
           "trigger_time": "Durée de l'alarme",
           "code_to_arm": "Demander le code pour armer",
           "personal_codes": "Chacun son code",
-          "phone_call": "Appeler les téléphones (Appel Maison)"
+          "phone_call": "Appeler les téléphones (Appel Maison)",
+          "call_attempts": "Nombre d'appels",
+          "backup_users": "Personnes de secours",
+          "silent_delay": "Signaler un capteur muet après",
+          "confirm_sensors": "Capteurs à confirmer (double détection)",
+          "confirm_window": "Délai de confirmation"
         },
         "data_description": {
           "always_sensors": "Fumée, fuite d'eau, sabotage… Déclenchent l'alarme même désarmée.",
           "trigger_time": "Ensuite, l'alarme revient au mode armé. 0 = sonne jusqu'au désarmement.",
           "code_to_arm": "Le code est toujours demandé pour désarmer.",
           "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes.",
-          "phone_call": "Crée l'appel « Alarme Maison » dans Appel Maison et fait sonner les téléphones quand l'alarme se déclenche, avec le nom du capteur. Sans effet si Appel Maison n'est pas installé."
+          "phone_call": "Crée l'appel « Alarme Maison » dans Appel Maison et fait sonner les téléphones quand l'alarme se déclenche, avec le nom du capteur. Sans effet si Appel Maison n'est pas installé.",
+          "call_attempts": "Rappelle tant que personne ne décroche.",
+          "backup_users": "Appelées si personne n'a décroché, et en cas de code sous contrainte.",
+          "silent_delay": "Quand l'alarme est armée. Toujours pour les capteurs toujours surveillés. 0 = jamais.",
+          "confirm_sensors": "Deux de ces capteurs doivent réagir dans le délai pour déclencher l'alarme. À réserver aux détecteurs de mouvement."
         }
       }
+    },
+    "error": {
+      "confirm_two": "Choisis au moins deux capteurs, ou aucun."
     }
   },
   "config_subentries": {
@@ -106,11 +118,13 @@
             "name": "Nom",
             "code": "Code",
             "can_arm": "Peut armer",
-            "can_disarm": "Peut désarmer"
+            "can_disarm": "Peut désarmer",
+            "duress": "Code sous contrainte"
           },
           "data_description": {
             "name": "Vide = nom de l'utilisateur. Obligatoire sans compte (femme de ménage, voisin…).",
-            "code": "4 à 10 chiffres."
+            "code": "4 à 10 chiffres.",
+            "duress": "Fonctionne comme un code normal, mais prévient discrètement les personnes de secours. Choisis le même utilisateur et le même nom que ton code habituel."
           }
         },
         "reconfigure": {
@@ -120,11 +134,13 @@
             "name": "Nom",
             "code": "Code",
             "can_arm": "Peut armer",
-            "can_disarm": "Peut désarmer"
+            "can_disarm": "Peut désarmer",
+            "duress": "Code sous contrainte"
           },
           "data_description": {
             "name": "Vide = nom de l'utilisateur. Obligatoire sans compte (femme de ménage, voisin…).",
-            "code": "4 à 10 chiffres. Vide = garder le code actuel."
+            "code": "4 à 10 chiffres. Vide = garder le code actuel.",
+            "duress": "Fonctionne comme un code normal, mais prévient discrètement les personnes de secours. Choisis le même utilisateur et le même nom que ton code habituel."
           }
         }
       },
@@ -173,6 +189,39 @@
         "event_required": "Choisis au moins un événement.",
         "invalid_action": "Action vide ou incorrecte."
       }
+    },
+    "camera": {
+      "entry_type": "Caméra",
+      "initiate_flow": {
+        "user": "Ajouter une caméra",
+        "reconfigure": "Modifier la caméra"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter une caméra",
+          "data": {
+            "camera": "Caméra",
+            "sensors": "Capteurs"
+          },
+          "data_description": {
+            "sensors": "La caméra s'affiche pendant l'appel quand un de ces capteurs fait partir l'alarme."
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier la caméra",
+          "data": {
+            "camera": "Caméra",
+            "sensors": "Capteurs"
+          },
+          "data_description": {
+            "sensors": "La caméra s'affiche pendant l'appel quand un de ces capteurs fait partir l'alarme."
+          }
+        }
+      },
+      "error": {
+        "no_sensor": "Choisis au moins un capteur.",
+        "sensor_has_camera": "Un de ces capteurs a déjà une caméra."
+      }
     }
   },
   "selector": {
@@ -194,7 +243,10 @@
         "armed": "Alarme armée",
         "disarmed": "Alarme désarmée",
         "refused": "Armement refusé (ouverture)",
-        "wrong_code": "Code faux"
+        "wrong_code": "Code faux",
+        "suspect": "Détection isolée, non confirmée",
+        "silent": "Capteur muet",
+        "duress": "Code sous contrainte"
       }
     }
   },
@@ -214,6 +266,20 @@
         "force": {
           "name": "Armer quand même",
           "description": "Ignore les ouvertures jusqu'à leur fermeture."
+        }
+      }
+    },
+    "test": {
+      "name": "Mode test",
+      "description": "Démarre ou termine le test des capteurs (30 minutes au plus).",
+      "fields": {
+        "active": {
+          "name": "Actif",
+          "description": "Démarrer ou terminer."
+        },
+        "code": {
+          "name": "Code",
+          "description": "Code d'un utilisateur, pour démarrer."
         }
       }
     }
@@ -239,6 +305,9 @@
     },
     "not_allowed": {
       "message": "{name} n'a pas ce droit."
+    },
+    "test_disarm_first": {
+      "message": "Désarme l'alarme avant de tester."
     }
   }
 }

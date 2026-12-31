@@ -30,16 +30,28 @@
           "trigger_time": "Alarm duration",
           "code_to_arm": "Require a code to arm",
           "personal_codes": "Personal codes only",
-          "phone_call": "Call the phones (Appel Maison)"
+          "phone_call": "Call the phones (Appel Maison)",
+          "call_attempts": "Number of calls",
+          "backup_users": "Backup people",
+          "silent_delay": "Report a silent sensor after",
+          "confirm_sensors": "Sensors to confirm (double detection)",
+          "confirm_window": "Confirmation window"
         },
         "data_description": {
           "always_sensors": "Smoke, leak, tamper… Trigger even when disarmed.",
           "trigger_time": "Then returns to the armed mode. 0 = until disarmed.",
           "code_to_arm": "A code is always required to disarm.",
           "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code.",
-          "phone_call": "Creates the “Alarme Maison” call in Appel Maison and rings the phones with the sensor name when the alarm triggers. No effect if Appel Maison is not installed."
+          "phone_call": "Creates the “Alarme Maison” call in Appel Maison and rings the phones with the sensor name when the alarm triggers. No effect if Appel Maison is not installed.",
+          "call_attempts": "Calls again until someone answers.",
+          "backup_users": "Called if nobody answered, and when a duress code is used.",
+          "silent_delay": "While armed. Always for always-on sensors. 0 = never.",
+          "confirm_sensors": "Two of these sensors must react within the window to trigger. Meant for motion sensors."
         }
       }
+    },
+    "error": {
+      "confirm_two": "Select at least two sensors, or none."
     }
   },
   "config_subentries": {
@@ -106,11 +118,13 @@
             "name": "Name",
             "code": "Code",
             "can_arm": "Can arm",
-            "can_disarm": "Can disarm"
+            "can_disarm": "Can disarm",
+            "duress": "Duress code"
           },
           "data_description": {
             "name": "Empty = user name. Required without an account.",
-            "code": "4 to 10 digits."
+            "code": "4 to 10 digits.",
+            "duress": "Works like a normal code but discreetly alerts the backup people. Use the same user and name as your usual code."
           }
         },
         "reconfigure": {
@@ -120,11 +134,13 @@
             "name": "Name",
             "code": "Code",
             "can_arm": "Can arm",
-            "can_disarm": "Can disarm"
+            "can_disarm": "Can disarm",
+            "duress": "Duress code"
           },
           "data_description": {
             "name": "Empty = user name. Required without an account.",
-            "code": "4 to 10 digits. Empty = keep the current code."
+            "code": "4 to 10 digits. Empty = keep the current code.",
+            "duress": "Works like a normal code but discreetly alerts the backup people. Use the same user and name as your usual code."
           }
         }
       },
@@ -173,6 +189,39 @@
         "event_required": "Select at least one event.",
         "invalid_action": "Empty or invalid action."
       }
+    },
+    "camera": {
+      "entry_type": "Camera",
+      "initiate_flow": {
+        "user": "Add camera",
+        "reconfigure": "Edit camera"
+      },
+      "step": {
+        "user": {
+          "title": "Add camera",
+          "data": {
+            "camera": "Camera",
+            "sensors": "Sensors"
+          },
+          "data_description": {
+            "sensors": "The camera is shown during the call when one of these sensors triggers the alarm."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit camera",
+          "data": {
+            "camera": "Camera",
+            "sensors": "Sensors"
+          },
+          "data_description": {
+            "sensors": "The camera is shown during the call when one of these sensors triggers the alarm."
+          }
+        }
+      },
+      "error": {
+        "no_sensor": "Select at least one sensor.",
+        "sensor_has_camera": "One of these sensors already has a camera."
+      }
     }
   },
   "selector": {
@@ -194,7 +243,10 @@
         "armed": "Armed",
         "disarmed": "Disarmed",
         "refused": "Arming refused (open sensor)",
-        "wrong_code": "Wrong code"
+        "wrong_code": "Wrong code",
+        "suspect": "Single unconfirmed detection",
+        "silent": "Silent sensor",
+        "duress": "Duress code"
       }
     }
   },
@@ -214,6 +266,20 @@
         "force": {
           "name": "Force",
           "description": "Ignores open sensors until they close."
+        }
+      }
+    },
+    "test": {
+      "name": "Test mode",
+      "description": "Starts or ends the sensor test (30 minutes at most).",
+      "fields": {
+        "active": {
+          "name": "Active",
+          "description": "Start or end."
+        },
+        "code": {
+          "name": "Code",
+          "description": "A user's code, to start."
         }
       }
     }
@@ -239,6 +305,9 @@
     },
     "not_allowed": {
       "message": "{name} is not allowed to do this."
+    },
+    "test_disarm_first": {
+      "message": "Disarm the alarm before testing."
     }
   }
 }

@@ -171,7 +171,7 @@ async def test_flows(hass):
     m = {"mode": "armed_away", "immediate_sensors": ["binary_sensor.window"], "delayed_sensors": [], "exit_delay": 0, "entry_delay": 0, "ignore_open": False}
     assert (await add("mode", m))["title"] == "Absent"
     assert (await add("mode", {**m, "mode": "armed_home", "immediate_sensors": []}))["errors"] == {"base": "no_sensor"}
-    c = {"user_id": "none", "name": "Voisin", "code": "4321", "can_arm": True, "can_disarm": True}
+    c = {"user_id": "none", "name": "Voisin", "code": "4321", "can_arm": True, "can_disarm": True, "duress": False}
     assert (await add("code", {**c, "code": "12"}))["errors"] == {"code": "code_format"}
     assert (await add("code", c))["type"] == "create_entry"
     assert (await add("code", c))["errors"] == {"code": "code_used"}
@@ -180,7 +180,7 @@ async def test_flows(hass):
     assert (await add("action", {"name": "x", "events": ["triggered"], "modes": [], "actions": [{"action": "siren.turn_on"}]}))["type"] == "create_entry"
     s = next(s for s in entry.subentries.values() if s.subentry_type == "code")
     r = await f.async_init((entry.entry_id, "code"), context={"source": "reconfigure", "subentry_id": s.subentry_id})
-    r = await f.async_configure(r["flow_id"], {"user_id": "none", "name": "Voisine", "can_arm": True, "can_disarm": True})
+    r = await f.async_configure(r["flow_id"], {"user_id": "none", "name": "Voisine", "can_arm": True, "can_disarm": True, "duress": False})
     assert r["reason"] == "reconfigure_successful"; await hass.async_block_till_done()
     await call(hass, "alarm_arm_away", code="4321"); assert hass.states.get(E).attributes["changed_by"] == "Voisine"
     r = await hass.config_entries.options.async_init(entry.entry_id)
@@ -243,3 +243,141 @@ async def test_phone_call(hass, monkeypatch):
     c = next(c for c in calls.calls.values() if c.is_active); assert c.data["capteur"] == "Déclenchée à la main"
     await call(hass, "alarm_disarm", code="1111"); assert not c.is_active
     assert await hass.config_entries.async_unload(app.entry_id)
+
+
+def names(ev): return [e.data["evenement"] for e in ev]
+
+async def test_double_detection(hass, freezer):
+    ev = async_capture_events(hass, "alarme_maison_evenement")
+    m = away(exit_delay=0, immediate_sensors=["binary_sensor.window", "binary_sensor.motion", "binary_sensor.m2"], delayed_sensors=["binary_sensor.door"])
+    hass.states.async_set("binary_sensor.m2", "off", {"device_class": "motion"})
+    await setup(hass, [m], confirm_sensors=["binary_sensor.motion", "binary_sensor.m2"], confirm_window=30)
+    await call(hass, "alarm_arm_away")
+    async def pulse(n, back=True):
+        on(hass, n, "motion"); await hass.async_block_till_done()
+        if back: hass.states.async_set(f"binary_sensor.{n}", "off", {"device_class": "motion"}); await hass.async_block_till_done()
+    await pulse("motion"); assert st(hass) == "armed_away" and names(ev)[-1] == "suspect"
+    await pulse("motion"); assert st(hass) == "armed_away"
+    await go(hass, freezer, 31); await pulse("m2"); assert st(hass) == "armed_away"
+    await go(hass, freezer, 5); await pulse("motion"); assert st(hass) == "triggered"
+    assert hass.states.get(E).attributes["triggered_by"] == ["binary_sensor.m2", "binary_sensor.motion"]
+    await call(hass, "alarm_disarm"); await call(hass, "alarm_arm_away")
+    # Encore actif longtemps après : confirme aussi.
+    await pulse("motion", back=False); await go(hass, freezer, 100); await pulse("m2"); assert st(hass) == "triggered"
+    await call(hass, "alarm_disarm"); off(hass)
+    # L'autre capteur est en panne : un seul suffit.
+    hass.states.async_set("binary_sensor.m2", "unavailable"); await call(hass, "alarm_arm_away")
+    await pulse("motion"); assert st(hass) == "triggered"
+    await call(hass, "alarm_disarm"); await call(hass, "alarm_arm_away")
+    on(hass, "window", "window"); await hass.async_block_till_done(); assert st(hass) == "triggered"
+
+async def test_silent_sensor(hass, freezer):
+    ev = async_capture_events(hass, "alarme_maison_evenement")
+    await setup(hass, [away(exit_delay=0)], silent_delay=5)
+    def dead(n): hass.states.async_set(f"binary_sensor.{n}", "unavailable")
+    dead("window"); await hass.async_block_till_done(); await go(hass, freezer, 301)
+    assert "silent" not in names(ev)  # désarmée : pas d'alerte
+    await call(hass, "alarm_arm_away"); await go(hass, freezer, 299); assert "silent" not in names(ev)
+    dead("door"); await go(hass, freezer, 2)
+    assert ev[-1].data["evenement"] == "silent" and ev[-1].data["capteurs"] == ["binary_sensor.window"]
+    await go(hass, freezer, 301); assert ev[-1].data["capteurs"] == ["binary_sensor.door"]
+    assert len(hass.states.get(E).attributes["silent"]) == 2
+    from homeassistant.components.persistent_notification import _async_get_or_create_notifications as notes
+    assert "alarme_maison_silent" in notes(hass)
+    off(hass); await hass.async_block_till_done()
+    assert hass.states.get(E).attributes["silent"] == [] and "alarme_maison_silent" not in notes(hass)
+    dead("smoke"); await call(hass, "alarm_disarm"); await go(hass, freezer, 302); assert ev[-1].data["capteurs"] == ["binary_sensor.smoke"]
+
+async def test_test_mode(hass, freezer):
+    await setup(hass, [away(exit_delay=0), code("A", "1111")])
+    with pytest.raises(HomeAssistantError): await call(hass, "test", domain=D, active=True)
+    await call(hass, "test", domain=D, active=True, code="1111")
+    for n in ("smoke", "window"): on(hass, n, n)
+    await hass.async_block_till_done()
+    t = hass.states.get(E).attributes["test"]
+    assert st(hass) == "disarmed" and t["seen"] == ["binary_sensor.smoke", "binary_sensor.window"] and len(t["sensors"]) == 4
+    hass.states.async_set("binary_sensor.smoke", "off"); await go(hass, freezer, 1801)
+    assert hass.states.get(E).attributes["test"] is None and st(hass) == "disarmed"
+    await call(hass, "test", domain=D, active=True, code="1111"); on(hass, "smoke", "smoke"); await hass.async_block_till_done()
+    await call(hass, "test", domain=D, active=False); assert st(hass) == "triggered"
+    with pytest.raises(ServiceValidationError): await call(hass, "test", domain=D, active=True, code="1111")
+    await call(hass, "alarm_disarm", code="1111"); off(hass)
+    await call(hass, "test", domain=D, active=True, code="1111"); await call(hass, "alarm_arm_away", code="1111")
+    assert hass.states.get(E).attributes["test"] is None and st(hass) == "armed_away"
+
+
+@pytest.fixture
+async def appel(hass, monkeypatch):
+    pytest.importorskip("custom_components.appel_maison")
+    from unittest.mock import AsyncMock
+    from custom_components.appel_maison.models import Device
+    from custom_components.appel_maison.push import PushClient
+    for n in ("async_register_frontend", "async_register_panel"): monkeypatch.setattr(f"custom_components.appel_maison.{n}", AsyncMock())
+    monkeypatch.setattr("custom_components.appel_maison.async_remove_panel", lambda h: None)
+    monkeypatch.setattr(PushClient, "async_push_many", AsyncMock()); monkeypatch.setattr(PushClient, "can_push", lambda s, d: True)
+    app = MockConfigEntry(domain="appel_maison", data={}); app.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(app.entry_id)
+    rt = app.runtime_data; monkeypatch.setattr(rt.devices, "_active", lambda: list(rt.store.devices.values()))
+    rt.users = {}
+    for n in ("cedric", "voisin"):
+        u = MockUser(name=n).add_to_hass(hass); u.mock_policy({"entities": True}); rt.users[n] = u
+        rt.store.devices[n] = Device(n, u.id, n, "android", "1", "k", "r")
+    rt.active = lambda: [c for c in rt.calls.calls.values() if c.is_active]
+    yield rt
+    assert await hass.config_entries.async_unload(app.entry_id)
+
+async def test_recall_backup_camera(hass, freezer, appel):
+    u = appel.users
+    cam = sub("camera", "Cam", camera="camera.garage", sensors=["binary_sensor.window"])
+    await setup(hass, [away(exit_delay=0), code("Cédric", "1111", u["cedric"].id), cam], call_attempts=2, backup_users=[u["voisin"].id])
+    defs = appel.store.definitions
+    assert set(defs) == {"alarme_maison", "alarme_maison_camera", "alarme_maison_secours", "alarme_maison_secours_camera"}
+    defs["alarme_maison"]["targets"] = {"all": False, "device_ids": ["cedric"], "user_ids": []}  # choisi dans le panneau
+    await call(hass, "alarm_arm_away", code="1111"); on(hass, "window", "window"); await hass.async_block_till_done()
+    seq = []
+    for _ in range(4):
+        (c,) = appel.active(); seq.append((c.definition_id, sorted(c.device_ids))); assert c.overrides == {"camera_entity": "camera.garage"}
+        await go(hass, freezer, 61); await go(hass, freezer, 6)
+    assert seq == [("alarme_maison_camera", ["cedric"])] * 2 + [("alarme_maison_secours_camera", ["voisin"])] * 2
+    assert not appel.active(); assert st(hass) == "armed_away"
+    # Sans caméra ; refusé : tout de suite les secours ; décroché : plus de rappel.
+    on(hass, "door"); await hass.async_block_till_done(); await go(hass, freezer, 21)
+    (c,) = appel.active(); assert c.definition_id == "alarme_maison"
+    await appel.calls.async_decline(c, appel.store.devices["cedric"]); await go(hass, freezer, 6)
+    (c,) = appel.active(); assert c.definition_id == "alarme_maison_secours"
+    await appel.calls.async_answer(c, appel.store.devices["voisin"]); await hass.async_block_till_done()
+    await appel.calls.async_hangup(c, appel.store.devices["voisin"]); await go(hass, freezer, 70); assert not appel.active()
+    # Désarmée entre deux rappels : plus rien ne sonne.
+    await call(hass, "alarm_disarm", code="1111"); off(hass)
+    await call(hass, "alarm_trigger"); await go(hass, freezer, 60)
+    await call(hass, "alarm_disarm", code="1111"); await go(hass, freezer, 10); assert not appel.active()
+
+async def test_duress(hass, freezer, appel):
+    u = appel.users
+    salt, h = hash_code("9111")
+    dur = sub("code", "Cédric", user_id=u["cedric"].id, salt=salt, hash=h, can_arm=True, can_disarm=True, duress=True)
+    ev = async_capture_events(hass, "alarme_maison_evenement")
+    await setup(hass, [away(exit_delay=0), code("Cédric", "1111", u["cedric"].id), dur], backup_users=[x.id for x in u.values()], call_attempts=1)
+    await call(hass, "alarm_arm_away", u["cedric"].id, code="1111"); assert "duress" not in names(ev)
+    on(hass, "window", "window"); await hass.async_block_till_done(); assert appel.active()[0].definition_id == "alarme_maison"
+    await call(hass, "alarm_disarm", u["cedric"].id, code="9111")
+    assert st(hass) == "disarmed" and hass.states.get(E).attributes["changed_by"] == "Cédric"
+    (c,) = appel.active(); assert c.definition_id == "alarme_maison_contrainte" and c.device_ids == {"voisin"} and c.data["qui"] == "Cédric"
+    assert "duress" in names(ev) and "9111" not in str(hass.states.get(E).attributes) and "duress" not in str(hass.states.get(E).as_dict())
+
+async def test_flows_120(hass):
+    entry = await setup(hass, [away()])
+    f = hass.config_entries.subentries
+    async def add(kind, data):
+        r = await f.async_init((entry.entry_id, kind), context={"source": "user"})
+        r = await f.async_configure(r["flow_id"], data); await hass.async_block_till_done(); return r
+    c = {"camera": "camera.x", "sensors": ["binary_sensor.window"]}
+    assert (await add("camera", {**c, "sensors": []}))["errors"]; assert (await add("camera", c))["type"] == "create_entry"
+    assert (await add("camera", c))["errors"] == {"sensors": "sensor_has_camera"}
+    r = await add("code", {"user_id": "none", "name": "X", "code": "4444", "can_arm": True, "can_disarm": False, "duress": True})
+    assert r["type"] == "create_entry" and r["data"]["can_disarm"]
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    base = {"trigger_time": 60, "code_to_arm": True, "personal_codes": True, "phone_call": True, "call_attempts": 2, "silent_delay": 3, "confirm_window": 20}
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {**base, "confirm_sensors": ["binary_sensor.motion"]}); assert r["errors"] == {"confirm_sensors": "confirm_two"}
+    r = await hass.config_entries.options.async_configure(r["flow_id"], base); assert r["type"] == "create_entry"
+    await hass.async_block_till_done(); assert entry.runtime_data.cameras == {"binary_sensor.window": "camera.x"}

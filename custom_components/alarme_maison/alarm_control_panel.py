@@ -45,6 +45,14 @@ async def async_setup_entry(
         },
         "async_arm",
     )
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "test",
+        {
+            vol.Required("active"): cv.boolean,
+            vol.Optional("code"): cv.string,
+        },
+        "async_test",
+    )
     async_add_entities([AlarmePanel(entry)])
 
 
@@ -55,7 +63,7 @@ class AlarmePanel(AlarmControlPanelEntity):
     _attr_name = None
     _attr_should_poll = False
     _unrecorded_attributes = frozenset(
-        {"modes", "deadline", "since", "bypassed", "history", "integration"}
+        {"modes", "deadline", "since", "bypassed", "history", "integration", "silent", "test"}
     )
 
     def __init__(self, entry: AlarmeConfigEntry) -> None:
@@ -97,6 +105,14 @@ class AlarmePanel(AlarmControlPanelEntity):
             "refused_by": list(state.refused_by),
             "bypassed": list(state.bypassed),
             "history": [dict(item) for item in manager.history[:10]],
+            "silent": list(manager.silent),
+            "test": {
+                "until": manager.test_until.isoformat(),
+                "seen": list(manager.test_seen),
+                "sensors": manager.sensors,
+            }
+            if manager.test_until
+            else None,
             "modes": [
                 {
                     "key": mode.key,
@@ -122,6 +138,12 @@ class AlarmePanel(AlarmControlPanelEntity):
         """Arme un mode, avec l'option « quand même »."""
         await self._manager.async_arm(
             mode, self.code_or_default_code(code), self._context, force
+        )
+
+    async def async_test(self, active: bool, code: str | None = None) -> None:
+        """Démarre ou termine le mode test."""
+        await self._manager.async_test(
+            active, self.code_or_default_code(code), self._context
         )
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:

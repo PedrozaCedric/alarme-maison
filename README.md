@@ -74,10 +74,41 @@ téléphones sonnent dès que l'alarme se déclenche. L'écran affiche le capteu
 cause, le mode et l'heure ; une fois décroché, il l'annonce et propose
 **Désarmer** (avec code). Désarmer l'alarme arrête la sonnerie.
 
-L'appel « Alarme Maison » est créé automatiquement et n'est plus modifié ensuite :
-destinataires, durée de sonnerie et écrans se règlent dans le panneau Appel Maison.
-Par défaut, il sonne 60 s sur tous les téléphones, en priorité critique. Le réglage
-**Appeler les téléphones** de l'intégration le désactive.
+- **Rappels** : 3 appels de 60 s par défaut, jusqu'à ce que quelqu'un décroche, puis
+  autant vers les **personnes de secours**. Si tout le monde refuse l'appel, on passe
+  directement aux secours. Un redémarrage de Home Assistant arrête les rappels.
+- **Caméra** : **Ajouter une caméra** sur la page de l'intégration, avec ses capteurs.
+
+Les appels « Alarme Maison… » sont créés automatiquement dans le panneau Appel Maison.
+Leurs écrans s'y modifient librement. Les destinataires et la sonnerie se règlent sur
+l'appel « Alarme Maison » (la version caméra les reprend) ; les personnes de secours,
+dans les réglages d'Alarme Maison.
+
+## Code sous contrainte
+
+Un code marqué ainsi se comporte comme un code normal, mais appelle les personnes de
+secours et lance les actions « Code sous contrainte ». Les utilisateurs qui possèdent
+un tel code ne sont jamais appelés : il faut donc au moins une autre personne de
+secours. Lui donner le même utilisateur et le même nom que le code habituel. L'appel
+reste visible dans le journal et l'historique d'Appel Maison.
+
+## Double détection
+
+Deux des **capteurs à confirmer** doivent réagir dans le délai pour déclencher
+l'alarme. Un seul lance l'événement « Détection isolée ». S'il en reste moins de deux
+en état de marche dans le mode armé, un seul suffit.
+
+## Capteurs muets
+
+Un capteur surveillé `unavailable` depuis plus de 5 min (réglable) est signalé par une
+notification dans Home Assistant, sur la carte et par l'événement « Capteur muet ».
+Un capteur `unknown` est seulement affiché sur la carte.
+
+## Mode test
+
+**Tester les capteurs**, sur la carte : chaque capteur se coche quand il réagit, sans
+sirène ni appel. ⚠️ Les capteurs toujours surveillés (fumée, eau) sont aussi en pause.
+Le test s'arrête tout seul après 30 minutes, ou dès qu'on arme.
 
 ## Historique
 

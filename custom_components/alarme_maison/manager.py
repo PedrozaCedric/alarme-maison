@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
@@ -22,6 +23,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_point_in_utc_time,
     async_track_state_change_event,
 )
@@ -35,10 +37,16 @@ from .const import (
     BUS_EVENT,
     CONF_ACTIONS,
     CONF_ALWAYS,
+    CONF_ATTEMPTS,
+    CONF_BACKUP,
+    CONF_CAMERA,
     CONF_CAN_ARM,
     CONF_CAN_DISARM,
     CONF_CODE_TO_ARM,
+    CONF_CONFIRM,
+    CONF_CONFIRM_WINDOW,
     CONF_DELAYED,
+    CONF_DURESS,
     CONF_ENTRY_DELAY,
     CONF_EVENTS,
     CONF_EXIT_DELAY,
@@ -50,15 +58,20 @@ from .const import (
     CONF_PERSONAL,
     CONF_PHONE,
     CONF_SALT,
+    CONF_SENSORS,
+    CONF_SILENT,
     CONF_TRIGGER_TIME,
     CONF_USER,
     DOMAIN,
     EV_ARMED,
     EV_ARMING,
     EV_DISARMED,
+    EV_DURESS,
     EV_ENDED,
     EV_PENDING,
     EV_REFUSED,
+    EV_SILENT,
+    EV_SUSPECT,
     EV_TRIGGERED,
     EV_WRONG_CODE,
     HISTORY_SIZE,
@@ -68,8 +81,10 @@ from .const import (
     MOTION_CLASSES,
     NO_USER,
     SUB_ACTION,
+    SUB_CAMERA,
     SUB_CODE,
     SUB_MODE,
+    TEST_MINUTES,
 )
 from .phone import PhoneCaller
 
@@ -126,6 +141,7 @@ class CodeEntry:
     digest: str
     can_arm: bool
     can_disarm: bool
+    duress: bool
 
 
 @dataclass(slots=True)
@@ -169,9 +185,27 @@ class AlarmManager:
         self.state = State()
         # Dernières alarmes, la plus récente en premier.
         self.history: list[dict[str, Any]] = []
-        self.phone = (
-            PhoneCaller(hass, entry.entry_id) if options.get(CONF_PHONE, True) else None
+        self.phone: PhoneCaller | None = None
+        # Caméra à montrer pendant l'appel, par capteur.
+        self.cameras: dict[str, str] = {}
+
+        # Double détection : ces capteurs doivent être deux à réagir.
+        self.confirm = set(options.get(CONF_CONFIRM, []))
+        self.confirm_window = timedelta(
+            seconds=int(options.get(CONF_CONFIRM_WINDOW, 30))
         )
+        self._hits: dict[str, datetime] = {}
+
+        # Capteurs muets : depuis quand, et ceux déjà signalés.
+        self.silent_delay = timedelta(minutes=int(options.get(CONF_SILENT, 5)))
+        self.silent: list[str] = []
+        self._silent_since: dict[str, datetime] = {}
+        self._cancel_silent: Callable[[], None] | None = None
+
+        # Mode test : capteurs vus et heure de fin (None : pas de test).
+        self.test_seen: list[str] = []
+        self.test_until: datetime | None = None
+        self._cancel_test: Callable[[], None] | None = None
 
         self._store = _store(hass)
         self._listeners: list[Callable[[], None]] = []
@@ -208,8 +242,12 @@ class AlarmManager:
                         digest=data[CONF_HASH],
                         can_arm=data.get(CONF_CAN_ARM, True),
                         can_disarm=data.get(CONF_CAN_DISARM, True),
+                        duress=data.get(CONF_DURESS, False),
                     )
                 )
+            elif sub.subentry_type == SUB_CAMERA:
+                for sensor in data[CONF_SENSORS]:
+                    self.cameras.setdefault(sensor, data[CONF_CAMERA])
             elif sub.subentry_type == SUB_ACTION:
                 try:
                     sequence = await async_validate_actions_config(
@@ -233,6 +271,20 @@ class AlarmManager:
                     )
                 )
         self.modes = {key: self.modes[key] for key in MODES if key in self.modes}
+        options = self.entry.options
+        if options.get(CONF_PHONE, True):
+            # Qui possède un code sous contrainte peut être la victime : son
+            # téléphone ne doit jamais sonner pour cet appel.
+            victims = {c.user_id for c in self.codes if c.duress}
+            backup = list(options.get(CONF_BACKUP, []))
+            self.phone = PhoneCaller(
+                self.hass,
+                self.entry.entry_id,
+                attempts=int(options.get(CONF_ATTEMPTS, 3)),
+                backup=backup,
+                duress=[u for u in backup if u not in victims] if victims else [],
+                cameras=bool(self.cameras),
+            )
 
         if stored := await self._store.async_load():
             known = State.__dataclass_fields__
@@ -251,9 +303,7 @@ class AlarmManager:
         self._unsubs.append(async_at_started(self.hass, self._async_started))
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
-        sensors = set(self.always)
-        for mode in self.modes.values():
-            sensors.update(mode.sensors)
+        sensors = self.sensors
         if sensors:
             self._unsubs.append(
                 async_track_state_change_event(
@@ -266,13 +316,20 @@ class AlarmManager:
         for entity_id in sorted(sensors):
             if self._is_open(entity_id):
                 self._evaluate(entity_id)
+        self._check_silent()
         self._notify()
         if self.phone:
-            await self.phone.async_prepare()
+            await self.phone.async_start()
 
     async def async_stop(self) -> None:
         """Libère tout ; l'état reste enregistré."""
         self._stop_timer()
+        self._stop_test()
+        if self._cancel_silent:
+            self._cancel_silent()
+            self._cancel_silent = None
+        if self.phone:
+            self.phone.async_stop()
         while self._unsubs:
             self._unsubs.pop()()
         for action in self.actions:
@@ -288,6 +345,15 @@ class AlarmManager:
         """Prévient l'entité à chaque changement."""
         self._listeners.append(listener)
         return lambda: self._listeners.remove(listener)
+
+    @property
+    def sensors(self) -> list[str]:
+        """Tous les capteurs, sans doublon."""
+        return list(
+            dict.fromkeys(
+                [*self.always, *(e for m in self.modes.values() for e in m.sensors)]
+            )
+        )
 
     @property
     def mode(self) -> Mode | None:
@@ -347,6 +413,7 @@ class AlarmManager:
         )
         # L'état a pu changer pendant la vérification du code.
         self._check_can_arm()
+        self._stop_test()
 
         if not (force or mode.ignore_open):
             opened = self.open_sensors(mode)
@@ -378,6 +445,9 @@ class AlarmManager:
         """Désarme, après vérification du code."""
         author = await self._authorize(code, context, disarm=True)
         if self.state.phase == DISARMED:
+            # Alarme déjà finie toute seule (fumée…) : arrêter au moins les rappels.
+            if self.phone:
+                await self.phone.async_cancel()
             return
         previous = self.state
         if previous.phase == TRIGGERED:
@@ -397,7 +467,48 @@ class AlarmManager:
     def async_trigger(self) -> None:
         """Déclenchement manuel (bouton panique)."""
         if self.state.phase != TRIGGERED:
+            self._stop_test()
             self._trigger([])
+
+    async def async_test(
+        self, active: bool, code: str | None, context: Context | None
+    ) -> None:
+        """Démarre ou termine le mode test."""
+        if not active:
+            self._end_test()
+            return
+        if self.state.phase != DISARMED:
+            raise _error("test_disarm_first")
+        # Le test met en pause les capteurs permanents : même droit que désarmer.
+        await self._authorize(code, context, disarm=True)
+        if self.state.phase != DISARMED:
+            raise _error("test_disarm_first")
+        self._stop_test()
+        self.test_until = dt_util.utcnow() + timedelta(minutes=TEST_MINUTES)
+        self._cancel_test = async_call_later(
+            self.hass, TEST_MINUTES * 60, self._end_test
+        )
+        self._notify()
+
+    @callback
+    def _stop_test(self) -> None:
+        self.test_seen = []
+        self.test_until = None
+        if self._cancel_test:
+            self._cancel_test()
+            self._cancel_test = None
+
+    @callback
+    def _end_test(self, _now: datetime | None = None) -> None:
+        """Fin du test : un capteur permanent encore actif déclenche l'alarme."""
+        if self.test_until is None:
+            return
+        self._cancel_test = None if _now else self._cancel_test
+        self._stop_test()
+        for entity_id in self.always:
+            if self._is_open(entity_id):
+                self._evaluate(entity_id)
+        self._notify()
 
     # ------------------------------------------------------------------ codes
 
@@ -436,6 +547,9 @@ class AlarmManager:
             self._failures.pop(user_id, None)
         if not (match.can_disarm if disarm else match.can_arm):
             raise _error("not_allowed", name=match.name)
+        if match.duress:
+            # Rien ne doit se voir ici : seules les actions et l'appel partent.
+            self._fire([EV_DURESS], user=match.name)
         return match.name
 
     async def _candidates(self, user_id: str | None) -> list[CodeEntry]:
@@ -472,7 +586,12 @@ class AlarmManager:
             and new.state == STATE_ON
             and (old is None or old.state != STATE_ON)
         ):
-            self._evaluate(entity_id)
+            if self.test_until is not None:
+                if entity_id not in self.test_seen:
+                    self.test_seen.append(entity_id)
+            else:
+                self._evaluate(entity_id)
+        self._check_silent()
         self._notify()
 
     @callback
@@ -493,22 +612,100 @@ class AlarmManager:
             return
         if always:
             self._trigger([entity_id])
-        elif mode is None or state.phase == ARMING:
+        elif mode is None or state.phase == ARMING or entity_id not in mode.sensors:
             return
-        elif entity_id in mode.immediate:
-            self._trigger([entity_id])
-        elif entity_id in mode.delayed and state.phase == ARMED:
-            if not mode.entry_delay:
-                self._trigger([entity_id])
-                return
-            state.triggered_by = [entity_id]
-            self._enter(PENDING, mode.entry_delay)
-            self._fire([EV_PENDING])
+        elif (others := self._confirmed(entity_id, mode)) is None:
+            if state.phase == ARMED:
+                self._fire([EV_SUSPECT], sensors=[entity_id])
+        else:
+            sensors = [*others, entity_id]
+            if any(e in mode.immediate for e in sensors):
+                self._trigger(sensors)
+            elif state.phase == ARMED:
+                if not mode.entry_delay:
+                    self._trigger(sensors)
+                    return
+                state.triggered_by = sensors
+                self._enter(PENDING, mode.entry_delay)
+                self._fire([EV_PENDING])
+
+    @callback
+    def _confirmed(self, entity_id: str, mode: Mode) -> list[str] | None:
+        """Double détection : autres capteurs qui confirment, ou None s'il en manque.
+
+        S'il ne reste pas deux capteurs à confirmer en état de marche dans ce
+        mode, un seul suffit : l'alarme ne doit pas devenir muette.
+        """
+        if entity_id not in self.confirm:
+            return []
+        lost = set(self.unavailable_sensors(mode))
+        group = [
+            e
+            for e in dict.fromkeys(mode.sensors)
+            if e in self.confirm and e not in lost and e not in self.state.bypassed
+        ]
+        if len(group) < 2:
+            return []
+        now = dt_util.utcnow()
+        others = [
+            e
+            for e in group
+            if e != entity_id
+            and e in self._hits
+            and (now - self._hits[e] <= self.confirm_window or self._is_open(e))
+        ]
+        self._hits[entity_id] = now
+        return sorted(others, key=self._hits.__getitem__) or None
+
+    # ------------------------------------------------------------------ capteurs muets
+
+    @callback
+    def _check_silent(self, _now: datetime | None = None) -> None:
+        """Signale les capteurs surveillés qui ne répondent plus."""
+        if self._cancel_silent:
+            if _now is None:
+                self._cancel_silent()
+            self._cancel_silent = None
+        if not self.silent_delay:
+            return
+        watched = list(self.always)
+        if self.mode and self.state.phase != ARMING:
+            watched += self.mode.sensors
+        now = dt_util.utcnow()
+        since = {
+            e: self._silent_since.get(e, now)
+            for e in dict.fromkeys(watched)
+            if (state := self.hass.states.get(e)) is None
+            or state.state == STATE_UNAVAILABLE
+        }
+        self._silent_since = since
+        silent = [e for e in since if now - since[e] >= self.silent_delay]
+        new = [e for e in silent if e not in self.silent]
+        if silent != self.silent:
+            self.silent = silent
+            if silent:
+                persistent_notification.async_create(
+                    self.hass,
+                    f"Ne répond plus : {self.names(silent)}.\n\n"
+                    "Ces capteurs ne protègent plus la maison.",
+                    "Alarme Maison",
+                    f"{DOMAIN}_silent",
+                )
+            else:
+                persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_silent")
+            self._notify()
+        if new:
+            self._fire([EV_SILENT], sensors=new)
+        waiting = [since[e] for e in since if e not in silent]
+        if waiting:
+            due = min(waiting) + self.silent_delay - now
+            self._cancel_silent = async_call_later(self.hass, due, self._check_silent)
 
     # ------------------------------------------------------------------ transitions
 
     @callback
     def _trigger(self, sensors: list[str]) -> None:
+        self._stop_test()
         if self.state.phase == PENDING:
             sensors = list(dict.fromkeys([*self.state.triggered_by, *sensors]))
         self.state.triggered_by = sensors
@@ -593,7 +790,9 @@ class AlarmManager:
             deadline = now + timedelta(seconds=seconds)
             self.state.deadline = deadline.isoformat()
             self._schedule(deadline)
+        self._hits = {}
         self._save()
+        self._check_silent()
         self._notify()
 
     @callback
@@ -651,9 +850,16 @@ class AlarmManager:
 
         if self.phone and EV_TRIGGERED in events:
             call = {**base, "capteur": base["capteur"] or "Déclenchée à la main"}
-            self.hass.async_create_task(self.phone.async_call(call), f"{DOMAIN} call")
+            camera = next((self.cameras[e] for e in sensors if e in self.cameras), None)
+            self.hass.async_create_task(
+                self.phone.async_alarm(call, camera), f"{DOMAIN} call"
+            )
         elif self.phone and EV_DISARMED in events:
             self.hass.async_create_task(self.phone.async_cancel(), f"{DOMAIN} call")
+        if self.phone and EV_DURESS in events:
+            self.hass.async_create_task(
+                self.phone.async_duress(base), f"{DOMAIN} duress"
+            )
 
         # Fin d'alerte : une sirène en boucle ne doit pas continuer.
         stop = EV_DISARMED in events or EV_ENDED in events
