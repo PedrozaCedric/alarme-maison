@@ -186,3 +186,60 @@ async def test_flows(hass):
     r = await hass.config_entries.options.async_init(entry.entry_id)
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"trigger_time": 10, "code_to_arm": False, "personal_codes": True})
     await hass.async_block_till_done(); assert entry.runtime_data.trigger_time == 10; assert st(hass) == "armed_away"
+
+async def test_history(hass, freezer, hass_storage):
+    entry = await setup(hass, [away(exit_delay=0), code("Cédric", "1111")])
+    await call(hass, "alarm_arm_away", code="1111")
+    on(hass, "window", "window"); await hass.async_block_till_done(); on(hass, "door"); await hass.async_block_till_done()
+    await call(hass, "alarm_disarm", code="1111")
+    h = hass.states.get(E).attributes["history"]
+    assert len(h) == 1 and h[0]["sensors"][0] == "window" and len(h[0]["sensors"]) == 2 and h[0]["by"] == "Cédric" and h[0]["mode"] == "Absent"
+    off(hass); await call(hass, "alarm_trigger"); await go(hass, freezer, 61)
+    assert await hass.config_entries.async_reload(entry.entry_id); await hass.async_block_till_done()
+    h = hass.states.get(E).attributes["history"]
+    assert len(h) == 2 and h[0]["sensors"] == [] and h[0]["end"] and h[0]["by"] is None
+
+
+async def test_phone_call(hass, monkeypatch):
+    """Avec la vraie intégration Appel Maison, si elle est à côté (sinon test sauté)."""
+    pytest.importorskip("custom_components.appel_maison")
+    from unittest.mock import AsyncMock
+    from custom_components.appel_maison.models import Device
+    from custom_components.appel_maison.push import PushClient
+    monkeypatch.setattr("custom_components.appel_maison.async_register_frontend", AsyncMock())
+    monkeypatch.setattr("custom_components.appel_maison.async_register_panel", AsyncMock())
+    monkeypatch.setattr("custom_components.appel_maison.async_remove_panel", lambda h: None)
+    pushed = AsyncMock(); monkeypatch.setattr(PushClient, "async_push_many", pushed)
+    monkeypatch.setattr(PushClient, "can_push", lambda s, d: True)
+    app = MockConfigEntry(domain="appel_maison", data={}); app.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(app.entry_id)
+    user = MockUser(name="Cédric").add_to_hass(hass); user.mock_policy({"entities": True})
+    import inspect
+    fields = {"id": "p1", "user_id": user.id, "name": "Tel"}
+    for n, p in inspect.signature(Device).parameters.items():
+        if p.default is p.empty and n not in fields: fields[n] = {} if "dict" in str(p.annotation) else "x"
+    app.runtime_data.store.devices["p1"] = Device(**fields)
+    monkeypatch.setattr(app.runtime_data.devices, "_active", lambda: list(app.runtime_data.store.devices.values()))
+    entry = await setup(hass, [away(exit_delay=0), code("Cédric", "1111", user.id)])
+    d = app.runtime_data.store.definitions["alarme_maison"]; assert d["priority"] == "critical"
+    await call(hass, "alarm_arm_away", code="1111")
+    on(hass, "window", "window"); await hass.async_block_till_done()
+    calls = app.runtime_data.calls
+    c = next(c for c in calls.calls.values() if c.is_active)
+    assert c.data["capteur"] == "window" and c.data["detail"].startswith("Absent · "), c.data
+    assert c.device_ids == {"p1"}
+    texts = pushed.call_args_list[-1].args[2]["texts"]; assert texts["capteur"] == "window"
+    dev = app.runtime_data.store.devices["p1"]
+    await calls.async_answer(c, dev)
+    with pytest.raises(ServiceValidationError): await calls.async_run_action(c, dev, "desarmer", "9999")
+    assert st(hass) == "triggered" and c.is_active
+    await calls.async_run_action(c, dev, "desarmer", "1111"); await hass.async_block_till_done()
+    assert st(hass) == "disarmed" and not c.is_active
+    # Modifié dans le panneau : jamais écrasé.
+    d["name"] = "Perso"; assert await hass.config_entries.async_reload(entry.entry_id); await hass.async_block_till_done()
+    assert app.runtime_data.store.definitions["alarme_maison"]["name"] == "Perso"
+    # Désarmement ailleurs : la sonnerie s'arrête.
+    off(hass); await call(hass, "alarm_trigger")
+    c = next(c for c in calls.calls.values() if c.is_active); assert c.data["capteur"] == "Déclenchée à la main"
+    await call(hass, "alarm_disarm", code="1111"); assert not c.is_active
+    assert await hass.config_entries.async_unload(app.entry_id)

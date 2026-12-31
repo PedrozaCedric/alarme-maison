@@ -74,6 +74,12 @@ const STYLE = `
   .msg ha-icon { flex: none; color: var(--warning-color, #ffa600); }
   .msg.error ha-icon { color: var(--error-color, #db4437); }
   .msg div { overflow-wrap: anywhere; }
+  .history { border-top: 1px solid var(--divider-color); padding-top: 8px; }
+  .history .line { min-height: 44px; }
+  .history .line span { font-size: 14px; color: var(--secondary-text-color); }
+  .event { padding: 4px 0 8px; line-height: 20px; overflow-wrap: anywhere; }
+  .event b { display: block; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+  .event span { font-size: 14px; color: var(--secondary-text-color); }
   .wide { width: 100%; padding: 0 12px; }
   @media (prefers-reduced-motion: no-preference) {
     ha-card.triggered .badge::before { animation: pulse 1s ease-in-out infinite alternate; }
@@ -190,7 +196,7 @@ class AlarmeMaisonCard extends HTMLElement {
     }
     const key = JSON.stringify([
       phase, attrs.modes, attrs.triggered_by, attrs.refused_by, attrs.bypassed, attrs.changed_by,
-      attrs.code_format, attrs.code_arm_required, attrs.deadline,
+      attrs.code_format, attrs.code_arm_required, attrs.deadline, attrs.history, this._all,
       this._target, this._error, this._blocked && this._blocked.text, this._busy,
     ]);
     if (!force && key === this._key) return;
@@ -228,7 +234,7 @@ class AlarmeMaisonCard extends HTMLElement {
       pending: ["mdi:shield-alert-outline", "Tape ton code", this._names(attrs.triggered_by)],
       triggered: [
         "mdi:bell-ring", "Alarme !",
-        this._names(attrs.triggered_by) || "Déclenchée à la main",
+        this._cause((attrs.triggered_by || []).map((id) => this._name(id))),
       ],
     }[cls] || ["mdi:shield", phase, ""];
 
@@ -254,6 +260,7 @@ class AlarmeMaisonCard extends HTMLElement {
       parts.push(this._errorHtml());
       parts.push(`<button class="primary wide" data-k="disarm" ${this._busy ? "disabled" : ""}>Désarmer</button>`);
     }
+    if (cls !== "triggered" && cls !== "pending" && !this._target) parts.push(this._history(attrs.history || []));
     return `<ha-card tabindex="-1" class="${cls}">${parts.join("")}</ha-card>`;
   }
 
@@ -283,6 +290,33 @@ class AlarmeMaisonCard extends HTMLElement {
           <small>${n ? `${n} ouvert${n > 1 ? "s" : ""}` : "Prêt"}</small></button>`;
       })
       .join("")}</div>${missing.length ? this._msg(`Ne répond pas : ${this._names(missing)}`) : ""}`;
+  }
+
+  // Le premier capteur est celui qui a fait partir l'alarme.
+  _cause(names) {
+    if (!names.length) return "Déclenchée à la main";
+    return names.length > 1 ? `${names[0]}, puis ${names.slice(1).join(", ")}` : names[0];
+  }
+
+  _date(iso) {
+    const d = new Date(iso);
+    const two = (n) => String(n).padStart(2, "0");
+    return `${two(d.getDate())}.${two(d.getMonth() + 1)} à ${two(d.getHours())}:${two(d.getMinutes())}`;
+  }
+
+  _history(history) {
+    if (!history.length) return "";
+    const item = (h) => {
+      const end = !h.end ? "" : h.by ? `, désarmée par ${h.by}` : h.by === null ? ", arrêtée toute seule" : ", désarmée";
+      return `<div class="event"><b>${esc(this._cause(h.sensors))}</b>
+        <span>${esc(`${this._date(h.start)}${h.mode ? ` · ${h.mode}` : ""}${end}`)}</span></div>`;
+    };
+    const shown = this._all ? history : history.slice(0, 1);
+    return `<div class="history"><div class="line"><span>Dernière${this._all && history.length > 1 ? "s alarmes" : " alarme"}</span>${
+      history.length > 1
+        ? `<button class="link" data-k="history" aria-expanded="${!!this._all}">${this._all ? "Réduire" : "Tout voir"}</button>`
+        : ""
+    }</div>${shown.map(item).join("")}</div>`;
   }
 
   _msg(text, error) {
@@ -367,6 +401,9 @@ class AlarmeMaisonCard extends HTMLElement {
       this._digits = "";
       if (this._target) this._arm(this._target, code);
       else this._disarm(code);
+    } else if (k === "history") {
+      this._all = !this._all;
+      this._render();
     } else if (k === "disarm") {
       this._disarm();
     } else if (k === "force") {

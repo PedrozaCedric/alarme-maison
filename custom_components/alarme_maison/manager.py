@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -47,6 +48,7 @@ from .const import (
     CONF_MODE,
     CONF_MODES,
     CONF_PERSONAL,
+    CONF_PHONE,
     CONF_SALT,
     CONF_TRIGGER_TIME,
     CONF_USER,
@@ -59,6 +61,7 @@ from .const import (
     EV_REFUSED,
     EV_TRIGGERED,
     EV_WRONG_CODE,
+    HISTORY_SIZE,
     LOCK_SECONDS,
     MAX_FAILURES,
     MODES,
@@ -68,6 +71,7 @@ from .const import (
     SUB_CODE,
     SUB_MODE,
 )
+from .phone import PhoneCaller
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -163,6 +167,11 @@ class AlarmManager:
         self.codes: list[CodeEntry] = []
         self.actions: list[ActionEntry] = []
         self.state = State()
+        # Dernières alarmes, la plus récente en premier.
+        self.history: list[dict[str, Any]] = []
+        self.phone = (
+            PhoneCaller(hass, entry.entry_id) if options.get(CONF_PHONE, True) else None
+        )
 
         self._store = _store(hass)
         self._listeners: list[Callable[[], None]] = []
@@ -228,6 +237,7 @@ class AlarmManager:
         if stored := await self._store.async_load():
             known = State.__dataclass_fields__
             self.state = State(**{k: v for k, v in stored.items() if k in known})
+            self.history = stored.get("history", [])
         if self.state.mode is not None and self.state.mode not in self.modes:
             _LOGGER.warning(
                 "Le mode %s n'existe plus : l'alarme est désarmée", self.state.mode
@@ -257,6 +267,8 @@ class AlarmManager:
             if self._is_open(entity_id):
                 self._evaluate(entity_id)
         self._notify()
+        if self.phone:
+            await self.phone.async_prepare()
 
     async def async_stop(self) -> None:
         """Libère tout ; l'état reste enregistré."""
@@ -368,6 +380,8 @@ class AlarmManager:
         if self.state.phase == DISARMED:
             return
         previous = self.state
+        if previous.phase == TRIGGERED:
+            self._close_history(author or "")
         self.state = State(
             changed_by=author,
             # Un capteur permanent encore actif ne relance pas l'alarme tout de suite.
@@ -473,6 +487,8 @@ class AlarmManager:
                 always or (mode and entity_id in mode.sensors)
             ):
                 state.triggered_by.append(entity_id)
+                if self.history:
+                    self.history[0]["sensors"].append(self.names([entity_id]))
                 self._save()
             return
         if always:
@@ -496,8 +512,26 @@ class AlarmManager:
         if self.state.phase == PENDING:
             sensors = list(dict.fromkeys([*self.state.triggered_by, *sensors]))
         self.state.triggered_by = sensors
+        self.history.insert(
+            0,
+            {
+                "start": dt_util.utcnow().isoformat(),
+                "sensors": [self.names([e]) for e in sensors],
+                "mode": self.mode.name if self.mode else None,
+                "end": None,
+                "by": None,
+            },
+        )
+        del self.history[HISTORY_SIZE:]
         self._enter(TRIGGERED, self.trigger_time)
         self._fire([EV_TRIGGERED])
+
+    @callback
+    def _close_history(self, author: str | None) -> None:
+        """Note la fin de l'alarme en cours (author None : durée écoulée)."""
+        if self.history:
+            self.history[0]["end"] = dt_util.utcnow().isoformat()
+            self.history[0]["by"] = author
 
     @callback
     def _refuse(self, mode: Mode, opened: list[str], author: str | None) -> None:
@@ -541,6 +575,7 @@ class AlarmManager:
             self._trigger([])
         elif phase == TRIGGERED:
             sensors = self.state.triggered_by
+            self._close_history(None)
             self._bypass_open()
             self.state.triggered_by = []
             self._enter(ARMED if self.state.mode else DISARMED)
@@ -587,6 +622,7 @@ class AlarmManager:
             for name in State.__dataclass_fields__
             for value in (getattr(self.state, name),)
         }
+        data["history"] = copy.deepcopy(self.history)
         self.hass.async_create_task(self._store.async_save(data), f"{DOMAIN} save")
 
     # ------------------------------------------------------------------ actions
@@ -612,6 +648,12 @@ class AlarmManager:
         }
         for event in events:
             self.hass.bus.async_fire(BUS_EVENT, {"evenement": event, **base})
+
+        if self.phone and EV_TRIGGERED in events:
+            call = {**base, "capteur": base["capteur"] or "Déclenchée à la main"}
+            self.hass.async_create_task(self.phone.async_call(call), f"{DOMAIN} call")
+        elif self.phone and EV_DISARMED in events:
+            self.hass.async_create_task(self.phone.async_cancel(), f"{DOMAIN} call")
 
         # Fin d'alerte : une sirène en boucle ne doit pas continuer.
         stop = EV_DISARMED in events or EV_ENDED in events

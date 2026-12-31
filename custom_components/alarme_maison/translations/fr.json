@@ -8,13 +8,15 @@
           "always_sensors": "Capteurs toujours surveillés",
           "trigger_time": "Durée de l'alarme",
           "code_to_arm": "Demander le code pour armer",
-          "personal_codes": "Chacun son code"
+          "personal_codes": "Chacun son code",
+          "phone_call": "Appeler les téléphones (Appel Maison)"
         },
         "data_description": {
           "always_sensors": "Fumée, fuite d'eau, sabotage… Déclenchent l'alarme même désarmée.",
           "trigger_time": "Ensuite, l'alarme revient au mode armé. 0 = sonne jusqu'au désarmement.",
           "code_to_arm": "Le code est toujours demandé pour désarmer.",
-          "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes."
+          "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes.",
+          "phone_call": "Crée l'appel « Alarme Maison » dans Appel Maison et fait sonner les téléphones quand l'alarme se déclenche, avec le nom du capteur. Sans effet si Appel Maison n'est pas installé."
         }
       }
     }
@@ -27,13 +29,15 @@
           "always_sensors": "Capteurs toujours surveillés",
           "trigger_time": "Durée de l'alarme",
           "code_to_arm": "Demander le code pour armer",
-          "personal_codes": "Chacun son code"
+          "personal_codes": "Chacun son code",
+          "phone_call": "Appeler les téléphones (Appel Maison)"
         },
         "data_description": {
           "always_sensors": "Fumée, fuite d'eau, sabotage… Déclenchent l'alarme même désarmée.",
           "trigger_time": "Ensuite, l'alarme revient au mode armé. 0 = sonne jusqu'au désarmement.",
           "code_to_arm": "Le code est toujours demandé pour désarmer.",
-          "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes."
+          "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes.",
+          "phone_call": "Crée l'appel « Alarme Maison » dans Appel Maison et fait sonner les téléphones quand l'alarme se déclenche, avec le nom du capteur. Sans effet si Appel Maison n'est pas installé."
         }
       }
     }

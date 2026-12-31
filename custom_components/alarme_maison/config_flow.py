@@ -39,6 +39,7 @@ from .const import (
     CONF_MODES,
     CONF_NAME,
     CONF_PERSONAL,
+    CONF_PHONE,
     CONF_SALT,
     CONF_TRIGGER_TIME,
     CONF_USER,
@@ -93,6 +94,7 @@ GENERAL_SCHEMA = vol.Schema(
         vol.Required(CONF_TRIGGER_TIME, default=180): _seconds(3600),
         vol.Required(CONF_CODE_TO_ARM, default=True): BOOL,
         vol.Required(CONF_PERSONAL, default=True): BOOL,
+        vol.Required(CONF_PHONE, default=True): BOOL,
     }
 )
 

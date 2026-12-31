@@ -67,6 +67,23 @@ Variables utilisables : `evenement`, `mode_nom`, `capteur`, `utilisateur`.
 À la fin de l'alarme et au désarmement, toute action encore en cours est arrêtée.
 Une sirène allumée ne s'éteint pas pour autant : il faut l'action « Fin de l'alarme ».
 
+## Appel des téléphones
+
+Avec [Appel Maison](https://github.com/PedrozaCedric/appel-maison) installé, les
+téléphones sonnent dès que l'alarme se déclenche. L'écran affiche le capteur en
+cause, le mode et l'heure ; une fois décroché, il l'annonce et propose
+**Désarmer** (avec code). Désarmer l'alarme arrête la sonnerie.
+
+L'appel « Alarme Maison » est créé automatiquement et n'est plus modifié ensuite :
+destinataires, durée de sonnerie et écrans se règlent dans le panneau Appel Maison.
+Par défaut, il sonne 60 s sur tous les téléphones, en priorité critique. Le réglage
+**Appeler les téléphones** de l'intégration le désactive.
+
+## Historique
+
+La carte montre la dernière alarme, puis les 10 dernières avec **Tout voir** : capteur
+en cause, date, mode et fin. Il est conservé après un redémarrage.
+
 ## Dans une automatisation
 
 ```yaml

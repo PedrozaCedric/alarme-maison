@@ -55,7 +55,7 @@ class AlarmePanel(AlarmControlPanelEntity):
     _attr_name = None
     _attr_should_poll = False
     _unrecorded_attributes = frozenset(
-        {"modes", "deadline", "since", "bypassed", "integration"}
+        {"modes", "deadline", "since", "bypassed", "history", "integration"}
     )
 
     def __init__(self, entry: AlarmeConfigEntry) -> None:
@@ -96,6 +96,7 @@ class AlarmePanel(AlarmControlPanelEntity):
             "triggered_by": list(state.triggered_by),
             "refused_by": list(state.refused_by),
             "bypassed": list(state.bypassed),
+            "history": [dict(item) for item in manager.history[:10]],
             "modes": [
                 {
                     "key": mode.key,

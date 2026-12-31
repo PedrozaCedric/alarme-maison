@@ -3,7 +3,7 @@
 from typing import Final
 
 DOMAIN: Final = "alarme_maison"
-VERSION: Final = "1.0.0"
+VERSION: Final = "1.1.0"
 STATIC_URL: Final = "/alarme_maison_static"
 BUS_EVENT: Final = "alarme_maison_evenement"
 
@@ -16,6 +16,13 @@ CONF_ALWAYS: Final = "always_sensors"
 CONF_TRIGGER_TIME: Final = "trigger_time"
 CONF_CODE_TO_ARM: Final = "code_to_arm"
 CONF_PERSONAL: Final = "personal_codes"
+CONF_PHONE: Final = "phone_call"
+
+# Appel créé dans Appel Maison
+CALL_ID: Final = "alarme_maison"
+
+# Alarmes gardées dans l'historique
+HISTORY_SIZE: Final = 20
 
 # Mode
 CONF_MODE: Final = "mode"

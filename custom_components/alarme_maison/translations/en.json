@@ -8,13 +8,15 @@
           "always_sensors": "Always-on sensors",
           "trigger_time": "Alarm duration",
           "code_to_arm": "Require a code to arm",
-          "personal_codes": "Personal codes only"
+          "personal_codes": "Personal codes only",
+          "phone_call": "Call the phones (Appel Maison)"
         },
         "data_description": {
           "always_sensors": "Smoke, leak, tamper… Trigger even when disarmed.",
           "trigger_time": "Then returns to the armed mode. 0 = until disarmed.",
           "code_to_arm": "A code is always required to disarm.",
-          "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code."
+          "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code.",
+          "phone_call": "Creates the “Alarme Maison” call in Appel Maison and rings the phones with the sensor name when the alarm triggers. No effect if Appel Maison is not installed."
         }
       }
     }
@@ -27,13 +29,15 @@
           "always_sensors": "Always-on sensors",
           "trigger_time": "Alarm duration",
           "code_to_arm": "Require a code to arm",
-          "personal_codes": "Personal codes only"
+          "personal_codes": "Personal codes only",
+          "phone_call": "Call the phones (Appel Maison)"
         },
         "data_description": {
           "always_sensors": "Smoke, leak, tamper… Trigger even when disarmed.",
           "trigger_time": "Then returns to the armed mode. 0 = until disarmed.",
           "code_to_arm": "A code is always required to disarm.",
-          "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code."
+          "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code.",
+          "phone_call": "Creates the “Alarme Maison” call in Appel Maison and rings the phones with the sensor name when the alarm triggers. No effect if Appel Maison is not installed."
         }
       }
     }
