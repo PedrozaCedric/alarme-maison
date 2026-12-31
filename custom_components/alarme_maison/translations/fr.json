@@ -1,0 +1,240 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Alarme Maison",
+        "description": "Les modes, les codes et les actions s'ajoutent ensuite sur la page de l'intégration.",
+        "data": {
+          "always_sensors": "Capteurs toujours surveillés",
+          "trigger_time": "Durée de l'alarme",
+          "code_to_arm": "Demander le code pour armer",
+          "personal_codes": "Chacun son code"
+        },
+        "data_description": {
+          "always_sensors": "Fumée, fuite d'eau, sabotage… Déclenchent l'alarme même désarmée.",
+          "trigger_time": "Ensuite, l'alarme revient au mode armé. 0 = sonne jusqu'au désarmement.",
+          "code_to_arm": "Le code est toujours demandé pour désarmer.",
+          "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Réglages généraux",
+        "data": {
+          "always_sensors": "Capteurs toujours surveillés",
+          "trigger_time": "Durée de l'alarme",
+          "code_to_arm": "Demander le code pour armer",
+          "personal_codes": "Chacun son code"
+        },
+        "data_description": {
+          "always_sensors": "Fumée, fuite d'eau, sabotage… Déclenchent l'alarme même désarmée.",
+          "trigger_time": "Ensuite, l'alarme revient au mode armé. 0 = sonne jusqu'au désarmement.",
+          "code_to_arm": "Le code est toujours demandé pour désarmer.",
+          "personal_codes": "Un utilisateur connecté à Home Assistant ne peut taper que son propre code. Un compte sans code (tablette murale) accepte tous les codes."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "mode": {
+      "entry_type": "Mode",
+      "initiate_flow": {
+        "user": "Ajouter un mode",
+        "reconfigure": "Modifier le mode"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter un mode",
+          "data": {
+            "mode": "Type de mode",
+            "name": "Nom affiché",
+            "immediate_sensors": "Capteurs immédiats",
+            "delayed_sensors": "Capteurs temporisés",
+            "exit_delay": "Délai de sortie",
+            "entry_delay": "Délai d'entrée",
+            "ignore_open": "Armer même si une ouverture n'est pas fermée"
+          },
+          "data_description": {
+            "name": "Vide = nom du type de mode.",
+            "immediate_sensors": "Déclenchent l'alarme tout de suite.",
+            "delayed_sensors": "Laissent le délai d'entrée pour taper le code : porte d'entrée et détecteurs du passage jusqu'au clavier.",
+            "ignore_open": "L'ouverture est ignorée jusqu'à sa fermeture. Sinon l'armement est refusé."
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier le mode",
+          "data": {
+            "name": "Nom affiché",
+            "immediate_sensors": "Capteurs immédiats",
+            "delayed_sensors": "Capteurs temporisés",
+            "exit_delay": "Délai de sortie",
+            "entry_delay": "Délai d'entrée",
+            "ignore_open": "Armer même si une ouverture n'est pas fermée"
+          },
+          "data_description": {
+            "name": "Vide = nom du type de mode.",
+            "immediate_sensors": "Déclenchent l'alarme tout de suite.",
+            "delayed_sensors": "Laissent le délai d'entrée pour taper le code : porte d'entrée et détecteurs du passage jusqu'au clavier.",
+            "ignore_open": "L'ouverture est ignorée jusqu'à sa fermeture. Sinon l'armement est refusé."
+          }
+        }
+      },
+      "error": {
+        "mode_exists": "Ce mode existe déjà.",
+        "sensor_twice": "Un capteur ne peut pas être immédiat et temporisé.",
+        "no_sensor": "Choisis au moins un capteur."
+      }
+    },
+    "code": {
+      "entry_type": "Code",
+      "initiate_flow": {
+        "user": "Ajouter un code",
+        "reconfigure": "Modifier le code"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter un code",
+          "data": {
+            "user_id": "Utilisateur Home Assistant",
+            "name": "Nom",
+            "code": "Code",
+            "can_arm": "Peut armer",
+            "can_disarm": "Peut désarmer"
+          },
+          "data_description": {
+            "name": "Vide = nom de l'utilisateur. Obligatoire sans compte (femme de ménage, voisin…).",
+            "code": "4 à 10 chiffres."
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier le code",
+          "data": {
+            "user_id": "Utilisateur Home Assistant",
+            "name": "Nom",
+            "code": "Code",
+            "can_arm": "Peut armer",
+            "can_disarm": "Peut désarmer"
+          },
+          "data_description": {
+            "name": "Vide = nom de l'utilisateur. Obligatoire sans compte (femme de ménage, voisin…).",
+            "code": "4 à 10 chiffres. Vide = garder le code actuel."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Indique un nom.",
+        "code_format": "Le code doit avoir 4 à 10 chiffres.",
+        "code_used": "Ce code est déjà utilisé."
+      }
+    },
+    "action": {
+      "entry_type": "Action",
+      "initiate_flow": {
+        "user": "Ajouter une action",
+        "reconfigure": "Modifier l'action"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter une action",
+          "data": {
+            "name": "Nom",
+            "events": "Quand",
+            "modes": "Seulement dans ces modes",
+            "actions": "Actions"
+          },
+          "data_description": {
+            "modes": "Rien de coché = tous les modes.",
+            "actions": "Variables utilisables : evenement, mode_nom, capteur, utilisateur."
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier l'action",
+          "data": {
+            "name": "Nom",
+            "events": "Quand",
+            "modes": "Seulement dans ces modes",
+            "actions": "Actions"
+          },
+          "data_description": {
+            "modes": "Rien de coché = tous les modes.",
+            "actions": "Variables utilisables : evenement, mode_nom, capteur, utilisateur."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Indique un nom.",
+        "event_required": "Choisis au moins un événement.",
+        "invalid_action": "Action vide ou incorrecte."
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "armed_away": "Absent",
+        "armed_home": "Présent",
+        "armed_night": "Nuit",
+        "armed_vacation": "Vacances",
+        "armed_custom_bypass": "Personnalisé"
+      }
+    },
+    "event": {
+      "options": {
+        "triggered": "Alarme déclenchée",
+        "ended": "Fin de l'alarme (désarmée ou durée écoulée)",
+        "pending": "Entrée détectée (délai d'entrée)",
+        "arming": "Armement en cours (délai de sortie)",
+        "armed": "Alarme armée",
+        "disarmed": "Alarme désarmée",
+        "refused": "Armement refusé (ouverture)",
+        "wrong_code": "Code faux"
+      }
+    }
+  },
+  "services": {
+    "arm": {
+      "name": "Armer",
+      "description": "Arme un mode, avec la possibilité d'ignorer les ouvertures.",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "Mode à armer."
+        },
+        "code": {
+          "name": "Code",
+          "description": "Code d'un utilisateur."
+        },
+        "force": {
+          "name": "Armer quand même",
+          "description": "Ignore les ouvertures jusqu'à leur fermeture."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_mode": {
+      "message": "Ce mode n'est pas configuré."
+    },
+    "disarm_first": {
+      "message": "Désarme d'abord l'alarme."
+    },
+    "sensors_open": {
+      "message": "Pas fermé : {sensors}"
+    },
+    "code_required": {
+      "message": "Code obligatoire."
+    },
+    "wrong_code": {
+      "message": "Code faux."
+    },
+    "locked": {
+      "message": "Trop d'essais. Réessaie dans {seconds} s."
+    },
+    "not_allowed": {
+      "message": "{name} n'a pas ce droit."
+    }
+  }
+}

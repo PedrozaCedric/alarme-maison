@@ -1,0 +1,25 @@
+arm:
+  target:
+    entity:
+      integration: alarme_maison
+      domain: alarm_control_panel
+  fields:
+    mode:
+      required: true
+      selector:
+        select:
+          translation_key: mode
+          options:
+            - armed_away
+            - armed_home
+            - armed_night
+            - armed_vacation
+            - armed_custom_bypass
+    code:
+      selector:
+        text:
+          type: password
+    force:
+      default: false
+      selector:
+        boolean:

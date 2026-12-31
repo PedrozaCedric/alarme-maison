@@ -1,0 +1,439 @@
+/* Carte Alarme Maison : armer et désarmer par code. */
+const ICONS = {
+  armed_away: "mdi:shield-lock",
+  armed_home: "mdi:shield-home",
+  armed_night: "mdi:shield-moon",
+  armed_vacation: "mdi:shield-airplane",
+  armed_custom_bypass: "mdi:shield-star",
+};
+const ERRORS = {
+  unknown_mode: "Ce mode n'est pas configuré",
+  disarm_first: "Désarme d'abord l'alarme",
+  code_required: "Code obligatoire",
+  code_arm_required: "Code obligatoire",
+  wrong_code: "Code faux",
+  locked: "Trop d'essais. Réessaie dans {seconds} s",
+  not_allowed: "{name} n'a pas ce droit",
+  sensors_open: "Pas fermé : {sensors}",
+};
+const IDLE_MS = 30000;
+
+const esc = (value) =>
+  String(value == null ? "" : value).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
+  );
+
+const STYLE = `
+  :host { display: block; height: 100%; }
+  ha-card {
+    height: 100%; box-sizing: border-box; padding: 16px; outline: none;
+    display: flex; flex-direction: column; gap: 16px;
+    --c: var(--state-inactive-color, #7a7a7a);
+  }
+  ha-card.armed { --c: var(--success-color, #43a047); }
+  ha-card.arming, ha-card.pending { --c: var(--warning-color, #ffa600); }
+  ha-card.triggered { --c: var(--error-color, #db4437); border-color: var(--c); }
+  .head { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+  .badge {
+    position: relative; width: 48px; height: 48px; flex: none; color: var(--c);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .badge::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    border-radius: 50%; background: var(--c); opacity: .18;
+  }
+  .badge ha-icon { position: relative; --mdc-icon-size: 26px; }
+  .texts { min-width: 0; flex: 1; }
+  .title { font-size: 18px; font-weight: 500; line-height: 24px; color: var(--primary-text-color); }
+  .sub { font-size: 14px; line-height: 20px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+  .count { font-size: 28px; font-weight: 500; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; border-radius: 2px; background: var(--divider-color); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--c); transform-origin: left; }
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+  button {
+    font: inherit; color: var(--primary-text-color); cursor: pointer; border: 0; margin: 0;
+    background: var(--secondary-background-color); border-radius: 12px; min-height: 56px;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  button:active { filter: brightness(.9); }
+  button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .mode { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 8px; }
+  .mode ha-icon { --mdc-icon-size: 28px; color: var(--primary-color); }
+  .mode small { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; max-width: 320px; margin: 0 auto; }
+  .pad button { font-size: 22px; }
+  .primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .line span { font-size: 16px; }
+  .link { background: none; min-height: 44px; padding: 0 12px; color: var(--primary-color); }
+  .dots { height: 24px; text-align: center; font-size: 24px; line-height: 24px; letter-spacing: 6px; color: var(--primary-text-color); }
+  .dots.empty { font-size: 14px; letter-spacing: 0; color: var(--secondary-text-color); }
+  .msg { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; color: var(--primary-text-color); }
+  .msg ha-icon { flex: none; color: var(--warning-color, #ffa600); }
+  .msg.error ha-icon { color: var(--error-color, #db4437); }
+  .msg div { overflow-wrap: anywhere; }
+  .wide { width: 100%; padding: 0 12px; }
+  @media (prefers-reduced-motion: no-preference) {
+    ha-card.triggered .badge::before { animation: pulse 1s ease-in-out infinite alternate; }
+    @keyframes pulse { to { opacity: .5; } }
+  }
+`;
+
+class AlarmeMaisonCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._digits = "";
+    this._target = null; // mode choisi, en attente du code
+    this._error = "";
+    this._blocked = null; // { mode, code, text } : armement refusé, proposé « quand même »
+    this._busy = false;
+    this._key = "";
+  }
+
+  static getStubConfig(hass) {
+    const id = Object.keys(hass.states).find(
+      (e) =>
+        e.startsWith("alarm_control_panel.") &&
+        hass.states[e].attributes.integration === "alarme_maison"
+    );
+    return { entity: id || "" };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        {
+          name: "entity",
+          required: true,
+          selector: {
+            entity: { filter: { domain: "alarm_control_panel", integration: "alarme_maison" } },
+          },
+        },
+        { name: "name", selector: { text: {} } },
+      ],
+      computeLabel: (s) => (s.name === "entity" ? "Alarme" : "Titre (facultatif)"),
+    };
+  }
+
+  setConfig(config) {
+    if (!config || typeof config.entity !== "string") throw new Error("Choisis une alarme");
+    this._config = config;
+    this._key = "";
+    this._render();
+  }
+
+  getCardSize() {
+    return 5;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  connectedCallback() {
+    this._timer = setInterval(() => this._tick(), 250);
+    this._render();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    this._reset();
+  }
+
+  get _state() {
+    return this._hass && this._config && this._hass.states[this._config.entity];
+  }
+
+  _reset() {
+    clearTimeout(this._idle);
+    this._digits = "";
+    this._target = null;
+    this._error = "";
+    this._blocked = null;
+  }
+
+  // Le clavier et le code tapé disparaissent après 30 s sans appui.
+  _touch() {
+    clearTimeout(this._idle);
+    this._idle = setTimeout(() => {
+      this._reset();
+      this._render(true);
+    }, IDLE_MS);
+  }
+
+  _name(id) {
+    const s = this._hass.states[id];
+    return (s && s.attributes.friendly_name) || id;
+  }
+
+  _names(ids) {
+    return (ids || []).map((id) => this._name(id)).join(", ");
+  }
+
+  _render(force) {
+    const state = this._state;
+    if (!this._config || !this._hass) return;
+    const attrs = state ? state.attributes : {};
+    const phase = state ? state.state : "missing";
+    if (phase !== this._phase) {
+      // Changement d'état : une saisie en cours n'a plus de sens.
+      if (this._phase !== undefined) this._reset();
+      this._phase = phase;
+    }
+    const key = JSON.stringify([
+      phase, attrs.modes, attrs.triggered_by, attrs.refused_by, attrs.bypassed, attrs.changed_by,
+      attrs.code_format, attrs.code_arm_required, attrs.deadline,
+      this._target, this._error, this._blocked && this._blocked.text, this._busy,
+    ]);
+    if (!force && key === this._key) return;
+    this._key = key;
+
+    const focus = this.shadowRoot.activeElement;
+    const focusKey = focus && focus.dataset ? focus.dataset.k : null;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style>${this._html(state, phase, attrs)}`;
+    const card = this.shadowRoot.querySelector("ha-card");
+    card.addEventListener("click", (ev) => this._click(ev));
+    card.addEventListener("keydown", (ev) => this._keydown(ev));
+    if (focusKey) {
+      const again = this.shadowRoot.querySelector(`[data-k="${focusKey}"]`);
+      (again || card).focus({ preventScroll: true });
+    }
+    this._dots();
+    this._tick();
+  }
+
+  _html(state, phase, attrs) {
+    if (!state || phase === "unavailable" || phase === "unknown") {
+      return `<ha-card tabindex="-1"><div class="head"><div class="badge"><ha-icon icon="mdi:shield-off"></ha-icon></div>
+        <div class="texts"><div class="title">Alarme indisponible</div>
+        <div class="sub">${esc(this._config.entity || "Aucune alarme choisie")}</div></div></div></ha-card>`;
+    }
+    const modes = attrs.modes || [];
+    const mode = modes.find((m) => m.key === (attrs.mode || phase));
+    const modeName = mode ? mode.name : "";
+    const by = attrs.changed_by ? `par ${attrs.changed_by}` : "";
+    const cls = phase.startsWith("armed_") ? "armed" : phase;
+    const view = {
+      disarmed: ["mdi:shield-off-outline", "Désarmée", by],
+      arming: ["mdi:shield-outline", `Armement · ${modeName}`, "Quitte la maison"],
+      armed: [ICONS[phase], `Armée · ${modeName}`, by],
+      pending: ["mdi:shield-alert-outline", "Tape ton code", this._names(attrs.triggered_by)],
+      triggered: [
+        "mdi:bell-ring", "Alarme !",
+        this._names(attrs.triggered_by) || "Déclenchée à la main",
+      ],
+    }[cls] || ["mdi:shield", phase, ""];
+
+    const parts = [];
+    const countdown = attrs.deadline && (cls === "arming" || cls === "pending");
+    parts.push(`<div class="head">
+      <div class="badge"><ha-icon icon="${view[0]}"></ha-icon></div>
+      <div class="texts">
+        ${this._config.name ? `<div class="sub">${esc(this._config.name)}</div>` : ""}
+        <div class="title">${esc(view[1])}</div>
+        ${view[2] ? `<div class="sub">${esc(view[2])}</div>` : ""}
+      </div>
+      ${countdown ? '<div class="count"></div>' : ""}
+    </div>`);
+    if (countdown) parts.push('<div class="bar"><i></i></div>');
+
+    if (cls === "armed" && (attrs.bypassed || []).length) {
+      parts.push(this._msg(`Ignoré tant que ce n'est pas au repos : ${this._names(attrs.bypassed)}`));
+    }
+    if (cls === "disarmed") parts.push(this._disarmed(attrs, modes));
+    else if (attrs.code_format) parts.push(this._pad("Code pour désarmer", false));
+    else {
+      parts.push(this._errorHtml());
+      parts.push(`<button class="primary wide" data-k="disarm" ${this._busy ? "disabled" : ""}>Désarmer</button>`);
+    }
+    return `<ha-card tabindex="-1" class="${cls}">${parts.join("")}</ha-card>`;
+  }
+
+  _disarmed(attrs, modes) {
+    if (!modes.length) {
+      return this._msg("Aucun mode : ajoute-en un sur la page de l'intégration Alarme Maison.");
+    }
+    if (this._blocked) {
+      return `${this._msg(this._blocked.text)}
+        <button class="primary wide" data-k="force" ${this._busy ? "disabled" : ""}>Armer quand même</button>
+        <button class="link" data-k="cancel">Annuler</button>`;
+    }
+    if (this._target) {
+      const mode = modes.find((m) => m.key === this._target) || { name: "", open: [] };
+      const open = (mode.open || []).length ? this._msg(`Ouvert : ${this._names(mode.open)}`) : "";
+      return open + this._pad(`Armer · ${mode.name}`, true);
+    }
+    const refused = (attrs.refused_by || []).length
+      ? this._msg(`Armement refusé, pas fermé : ${this._names(attrs.refused_by)}`)
+      : "";
+    const missing = [...new Set(modes.flatMap((m) => m.unavailable || []))];
+    return `${refused}${this._errorHtml()}<div class="modes">${modes
+      .map((m) => {
+        const n = (m.open || []).length;
+        return `<button class="mode" data-k="mode:${esc(m.key)}" ${this._busy ? "disabled" : ""}>
+          <ha-icon icon="${ICONS[m.key] || "mdi:shield"}"></ha-icon><span>${esc(m.name)}</span>
+          <small>${n ? `${n} ouvert${n > 1 ? "s" : ""}` : "Prêt"}</small></button>`;
+      })
+      .join("")}</div>${missing.length ? this._msg(`Ne répond pas : ${this._names(missing)}`) : ""}`;
+  }
+
+  _msg(text, error) {
+    return `<div class="msg ${error ? "error" : ""}" ${error ? 'role="alert"' : ""}>
+      <ha-icon icon="mdi:alert-circle"></ha-icon><div>${esc(text)}</div></div>`;
+  }
+
+  _errorHtml() {
+    return this._error ? this._msg(this._error, true) : "";
+  }
+
+  _pad(title, cancel) {
+    const off = this._busy ? "disabled" : "";
+    const digit = (n) => `<button data-k="${n}" ${off}>${n}</button>`;
+    return `<div class="line"><span>${esc(title)}</span>${
+      cancel ? '<button class="link" data-k="cancel">Annuler</button>' : ""
+    }</div>${this._errorHtml()}<div class="dots" aria-live="off"></div>
+      <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(digit).join("")}
+      <button data-k="back" aria-label="Effacer" ${off}><ha-icon icon="mdi:backspace-outline"></ha-icon></button>
+      ${digit(0)}
+      <button data-k="ok" class="primary" aria-label="Valider" ${off}><ha-icon icon="mdi:check"></ha-icon></button></div>`;
+  }
+
+  _dots() {
+    const el = this.shadowRoot.querySelector(".dots");
+    if (!el) return;
+    el.classList.toggle("empty", !this._digits);
+    el.textContent = this._digits ? "•".repeat(this._digits.length) : "Tape le code";
+  }
+
+  _tick() {
+    const count = this.shadowRoot.querySelector(".count");
+    const state = this._state;
+    if (!count || !state || !state.attributes.deadline) return;
+    const end = Date.parse(state.attributes.deadline);
+    const total = end - Date.parse(state.attributes.since);
+    const left = Math.max(0, end - Date.now());
+    count.textContent = Math.ceil(Math.min(left, total) / 1000);
+    const bar = this.shadowRoot.querySelector(".bar i");
+    if (bar && total > 0) bar.style.transform = `scaleX(${Math.min(1, left / total)})`;
+  }
+
+  _click(ev) {
+    const button = ev.target.closest("button[data-k]");
+    if (button && !button.disabled) this._press(button.dataset.k);
+  }
+
+  _keydown(ev) {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || this._busy) return;
+    if (!this.shadowRoot.querySelector(".pad")) return;
+    if (/^[0-9]$/.test(ev.key)) this._press(ev.key);
+    else if (ev.key === "Backspace") this._press("back");
+    else if (ev.key === "Escape") this._press("cancel");
+    else if (ev.key === "Enter") {
+      // Sur un bouton, Entrée le presse déjà ; valide seulement s'il s'agit d'un chiffre.
+      const k = this.shadowRoot.activeElement && this.shadowRoot.activeElement.dataset.k;
+      if (k && !/^[0-9]$/.test(k)) return;
+      this._press("ok");
+    } else return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
+  _press(k) {
+    this._touch();
+    if (/^[0-9]$/.test(k)) {
+      if (this._digits.length < 10) this._digits += k;
+      if (this._error) {
+        this._error = "";
+        this._render();
+      }
+      this._dots();
+    } else if (k === "back") {
+      this._digits = this._digits.slice(0, -1);
+      this._dots();
+    } else if (k === "cancel") {
+      this._reset();
+      this._render();
+    } else if (k === "ok") {
+      if (!this._digits) return;
+      const code = this._digits;
+      this._digits = "";
+      if (this._target) this._arm(this._target, code);
+      else this._disarm(code);
+    } else if (k === "disarm") {
+      this._disarm();
+    } else if (k === "force") {
+      const { mode, code } = this._blocked;
+      this._arm(mode, code, true);
+    } else if (k.startsWith("mode:")) {
+      const mode = k.slice(5);
+      const attrs = this._state.attributes;
+      this._error = "";
+      if (attrs.code_format && attrs.code_arm_required) {
+        this._target = mode;
+        this._render();
+        this.shadowRoot.querySelector("ha-card").focus({ preventScroll: true });
+      } else this._arm(mode);
+    }
+  }
+
+  _arm(mode, code, force) {
+    const data = { mode };
+    if (code) data.code = code;
+    if (force) data.force = true;
+    return this._call("alarme_maison", "arm", data, (err) => {
+      if (err.translation_key !== "sensors_open") return false;
+      this._blocked = { mode, code, text: this._text(err) };
+      this._target = null;
+      return true;
+    });
+  }
+
+  _disarm(code) {
+    return this._call("alarm_control_panel", "alarm_disarm", code ? { code } : {});
+  }
+
+  async _call(domain, service, data, onError) {
+    this._busy = true;
+    this._error = "";
+    this._render();
+    try {
+      await this._hass.callService(domain, service, data, { entity_id: this._config.entity }, false);
+      this._reset();
+    } catch (err) {
+      if (!onError || !onError(err)) {
+        this._blocked = null;
+        this._error = this._text(err);
+      }
+      this._touch();
+    } finally {
+      this._busy = false;
+      this._render();
+    }
+  }
+
+  _text(err) {
+    const text = ERRORS[err && err.translation_key];
+    if (!text) return (err && err.message) || "Erreur inconnue";
+    const values = err.translation_placeholders || {};
+    return text.replace(/\{(\w+)\}/g, (_, name) => values[name] || "");
+  }
+}
+
+if (!customElements.get("alarme-maison-card")) {
+  customElements.define("alarme-maison-card", AlarmeMaisonCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "alarme-maison-card",
+    name: "Alarme Maison",
+    description: "Armer et désarmer l'alarme par code.",
+    preview: true,
+  });
+}

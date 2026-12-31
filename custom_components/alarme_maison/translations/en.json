@@ -1,0 +1,240 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Alarme Maison",
+        "description": "Modes, codes and actions are added afterwards on the integration page.",
+        "data": {
+          "always_sensors": "Always-on sensors",
+          "trigger_time": "Alarm duration",
+          "code_to_arm": "Require a code to arm",
+          "personal_codes": "Personal codes only"
+        },
+        "data_description": {
+          "always_sensors": "Smoke, leak, tamper… Trigger even when disarmed.",
+          "trigger_time": "Then returns to the armed mode. 0 = until disarmed.",
+          "code_to_arm": "A code is always required to disarm.",
+          "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "General settings",
+        "data": {
+          "always_sensors": "Always-on sensors",
+          "trigger_time": "Alarm duration",
+          "code_to_arm": "Require a code to arm",
+          "personal_codes": "Personal codes only"
+        },
+        "data_description": {
+          "always_sensors": "Smoke, leak, tamper… Trigger even when disarmed.",
+          "trigger_time": "Then returns to the armed mode. 0 = until disarmed.",
+          "code_to_arm": "A code is always required to disarm.",
+          "personal_codes": "A signed-in user can only use their own code. An account without a code (wall tablet) accepts every code."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "mode": {
+      "entry_type": "Mode",
+      "initiate_flow": {
+        "user": "Add mode",
+        "reconfigure": "Edit mode"
+      },
+      "step": {
+        "user": {
+          "title": "Add mode",
+          "data": {
+            "mode": "Mode type",
+            "name": "Display name",
+            "immediate_sensors": "Instant sensors",
+            "delayed_sensors": "Delayed sensors",
+            "exit_delay": "Exit delay",
+            "entry_delay": "Entry delay",
+            "ignore_open": "Arm even if something is open"
+          },
+          "data_description": {
+            "name": "Empty = name of the mode type.",
+            "immediate_sensors": "Trigger the alarm at once.",
+            "delayed_sensors": "Leave the entry delay to type the code: front door and motion sensors on the way to the keypad.",
+            "ignore_open": "It is ignored until closed. Otherwise arming is refused."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit mode",
+          "data": {
+            "name": "Display name",
+            "immediate_sensors": "Instant sensors",
+            "delayed_sensors": "Delayed sensors",
+            "exit_delay": "Exit delay",
+            "entry_delay": "Entry delay",
+            "ignore_open": "Arm even if something is open"
+          },
+          "data_description": {
+            "name": "Empty = name of the mode type.",
+            "immediate_sensors": "Trigger the alarm at once.",
+            "delayed_sensors": "Leave the entry delay to type the code: front door and motion sensors on the way to the keypad.",
+            "ignore_open": "It is ignored until closed. Otherwise arming is refused."
+          }
+        }
+      },
+      "error": {
+        "mode_exists": "This mode already exists.",
+        "sensor_twice": "A sensor cannot be both instant and delayed.",
+        "no_sensor": "Select at least one sensor."
+      }
+    },
+    "code": {
+      "entry_type": "Code",
+      "initiate_flow": {
+        "user": "Add code",
+        "reconfigure": "Edit code"
+      },
+      "step": {
+        "user": {
+          "title": "Add code",
+          "data": {
+            "user_id": "Home Assistant user",
+            "name": "Name",
+            "code": "Code",
+            "can_arm": "Can arm",
+            "can_disarm": "Can disarm"
+          },
+          "data_description": {
+            "name": "Empty = user name. Required without an account.",
+            "code": "4 to 10 digits."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit code",
+          "data": {
+            "user_id": "Home Assistant user",
+            "name": "Name",
+            "code": "Code",
+            "can_arm": "Can arm",
+            "can_disarm": "Can disarm"
+          },
+          "data_description": {
+            "name": "Empty = user name. Required without an account.",
+            "code": "4 to 10 digits. Empty = keep the current code."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Enter a name.",
+        "code_format": "The code must have 4 to 10 digits.",
+        "code_used": "This code is already used."
+      }
+    },
+    "action": {
+      "entry_type": "Action",
+      "initiate_flow": {
+        "user": "Add action",
+        "reconfigure": "Edit action"
+      },
+      "step": {
+        "user": {
+          "title": "Add action",
+          "data": {
+            "name": "Name",
+            "events": "When",
+            "modes": "Only in these modes",
+            "actions": "Actions"
+          },
+          "data_description": {
+            "modes": "None = all modes.",
+            "actions": "Available variables: evenement, mode_nom, capteur, utilisateur."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit action",
+          "data": {
+            "name": "Name",
+            "events": "When",
+            "modes": "Only in these modes",
+            "actions": "Actions"
+          },
+          "data_description": {
+            "modes": "None = all modes.",
+            "actions": "Available variables: evenement, mode_nom, capteur, utilisateur."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Enter a name.",
+        "event_required": "Select at least one event.",
+        "invalid_action": "Empty or invalid action."
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "armed_away": "Away",
+        "armed_home": "Home",
+        "armed_night": "Night",
+        "armed_vacation": "Vacation",
+        "armed_custom_bypass": "Custom"
+      }
+    },
+    "event": {
+      "options": {
+        "triggered": "Alarm triggered",
+        "ended": "Alarm ended (disarmed or timed out)",
+        "pending": "Entry detected (entry delay)",
+        "arming": "Arming (exit delay)",
+        "armed": "Armed",
+        "disarmed": "Disarmed",
+        "refused": "Arming refused (open sensor)",
+        "wrong_code": "Wrong code"
+      }
+    }
+  },
+  "services": {
+    "arm": {
+      "name": "Arm",
+      "description": "Arms a mode, optionally ignoring open sensors.",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "Mode to arm."
+        },
+        "code": {
+          "name": "Code",
+          "description": "A user's code."
+        },
+        "force": {
+          "name": "Force",
+          "description": "Ignores open sensors until they close."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_mode": {
+      "message": "This mode is not configured."
+    },
+    "disarm_first": {
+      "message": "Disarm the alarm first."
+    },
+    "sensors_open": {
+      "message": "Not closed: {sensors}"
+    },
+    "code_required": {
+      "message": "Code required."
+    },
+    "wrong_code": {
+      "message": "Wrong code."
+    },
+    "locked": {
+      "message": "Too many attempts. Retry in {seconds} s."
+    },
+    "not_allowed": {
+      "message": "{name} is not allowed to do this."
+    }
+  }
+}

@@ -1,0 +1,82 @@
+# Alarme Maison
+
+Alarme simple pour Home Assistant : des modes, des capteurs, des actions et un
+code par utilisateur. Une seule entité (`alarm_control_panel.alarme_maison`) et
+une carte avec clavier.
+
+## Installation
+
+1. HACS → ⋮ → Dépôts personnalisés → coller
+   `https://github.com/PedrozaCedric/alarme-maison`, type **Intégration**.
+2. Ouvrir **Alarme Maison** dans HACS → Télécharger, puis redémarrer Home Assistant.
+3. Paramètres → Appareils et services → Ajouter une intégration → **Alarme Maison**.
+4. Sur la page de l'intégration : **Ajouter un mode**, **un code**, **une action**.
+5. Tableau de bord → Ajouter une carte → **Alarme Maison** (rien à déclarer dans
+   les ressources).
+
+Sans HACS : copier `custom_components/alarme_maison` dans `/config/custom_components/`
+à la place des étapes 1 et 2.
+
+```yaml
+type: custom:alarme-maison-card
+entity: alarm_control_panel.alarme_maison
+```
+
+## Capteurs
+
+| Type | Effet | Exemple |
+|---|---|---|
+| Immédiat | Alarme tout de suite | Fenêtres |
+| Temporisé | Laisse le délai d'entrée pour taper le code | Porte d'entrée, détecteurs jusqu'au clavier |
+| Toujours surveillé | Alarme même désarmée (réglages généraux) | Fumée, fuite d'eau |
+
+- Une ouverture non fermée fait refuser l'armement ; la carte propose
+  **Armer quand même**, et elle est alors ignorée jusqu'à sa fermeture.
+- Les ouvertures temporisées sont contrôlées à la fin du délai de sortie.
+- Les détecteurs de mouvement ne bloquent jamais l'armement.
+- Un capteur qui ne répond pas est affiché sur la carte, mais ne bloque pas.
+
+## Codes
+
+- Un utilisateur connecté qui a un code ne peut utiliser que le sien.
+- Un compte sans code (tablette murale) et les automatisations acceptent tous les codes.
+- Réglage **Chacun son code** désactivé : tous les codes marchent partout.
+- Après 5 codes faux : blocage de 60 s pour ce compte.
+- Les codes sont enregistrés sous forme d'empreinte, pas en clair. Une copie des
+  fichiers de Home Assistant permettrait quand même de retrouver un code court.
+- Aucun code créé : l'alarme s'arme et se désarme sans code.
+
+## Actions
+
+Variables utilisables : `evenement`, `mode_nom`, `capteur`, `utilisateur`.
+
+```yaml
+# Quand : Alarme déclenchée
+- action: notify.notify
+  data:
+    title: "🚨 Alarme"
+    message: "{{ capteur }} ({{ mode_nom }})"
+- action: siren.turn_on
+  target: {entity_id: siren.sonnette}
+
+# Quand : Fin de l'alarme
+- action: siren.turn_off
+  target: {entity_id: siren.sonnette}
+```
+
+À la fin de l'alarme et au désarmement, toute action encore en cours est arrêtée.
+Une sirène allumée ne s'éteint pas pour autant : il faut l'action « Fin de l'alarme ».
+
+## Dans une automatisation
+
+```yaml
+- action: alarme_maison.arm
+  target: {entity_id: alarm_control_panel.alarme_maison}
+  data: {mode: armed_night, code: !secret code_alarme}
+```
+
+L'événement `alarme_maison_evenement` est publié à chaque étape.
+
+## Redémarrage
+
+L'état est conservé. Un délai d'entrée échu pendant l'arrêt déclenche l'alarme au retour.
