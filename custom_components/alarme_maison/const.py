@@ -3,7 +3,7 @@
 from typing import Final
 
 DOMAIN: Final = "alarme_maison"
-VERSION: Final = "1.2.0"
+VERSION: Final = "1.3.0"
 STATIC_URL: Final = "/alarme_maison_static"
 BUS_EVENT: Final = "alarme_maison_evenement"
 
@@ -73,6 +73,15 @@ MODES: Final = {
     "armed_vacation": "Vacances",
     "armed_custom_bypass": "Personnalisé",
 }
+
+# Plusieurs modes armés : Home Assistant n'affiche qu'un état, le premier d'ici.
+PRIORITY: Final = [
+    "armed_away",
+    "armed_vacation",
+    "armed_night",
+    "armed_home",
+    "armed_custom_bypass",
+]
 
 EV_ARMING: Final = "arming"
 EV_ARMED: Final = "armed"

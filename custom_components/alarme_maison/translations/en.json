@@ -253,11 +253,11 @@
   "services": {
     "arm": {
       "name": "Arm",
-      "description": "Arms a mode, optionally ignoring open sensors.",
+      "description": "Arms one or more modes, optionally ignoring open sensors.",
       "fields": {
         "mode": {
-          "name": "Mode",
-          "description": "Mode to arm."
+          "name": "Modes",
+          "description": "Modes to arm."
         },
         "code": {
           "name": "Code",
@@ -266,6 +266,10 @@
         "force": {
           "name": "Force",
           "description": "Ignores open sensors until they close."
+        },
+        "add": {
+          "name": "Add",
+          "description": "Keeps the modes already armed. Otherwise they are replaced."
         }
       }
     },
@@ -280,6 +284,20 @@
         "code": {
           "name": "Code",
           "description": "A user's code, to start."
+        }
+      }
+    },
+    "disarm": {
+      "name": "Disarm",
+      "description": "Disarms everything, or only some modes.",
+      "fields": {
+        "mode": {
+          "name": "Modes",
+          "description": "Modes to disarm. Empty = all."
+        },
+        "code": {
+          "name": "Code",
+          "description": "A user's code."
         }
       }
     }

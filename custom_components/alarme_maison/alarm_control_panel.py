@@ -29,6 +29,9 @@ FEATURES = {
     "armed_custom_bypass": Feature.ARM_CUSTOM_BYPASS,
 }
 
+# Un mode seul reste accepté, comme avant la version 1.3.
+MODE_LIST = vol.All(cv.ensure_list, [vol.In(list(MODES))], vol.Length(min=1))
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -39,11 +42,20 @@ async def async_setup_entry(
     entity_platform.async_get_current_platform().async_register_entity_service(
         "arm",
         {
-            vol.Required("mode"): vol.In(list(MODES)),
+            vol.Required("mode"): MODE_LIST,
             vol.Optional("code"): cv.string,
             vol.Optional("force", default=False): cv.boolean,
+            vol.Optional("add", default=False): cv.boolean,
         },
         "async_arm",
+    )
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "disarm",
+        {
+            vol.Optional("mode"): MODE_LIST,
+            vol.Optional("code"): cv.string,
+        },
+        "async_disarm",
     )
     entity_platform.async_get_current_platform().async_register_entity_service(
         "test",
@@ -98,9 +110,10 @@ class AlarmePanel(AlarmControlPanelEntity):
         state = manager.state
         return {
             "integration": DOMAIN,
-            "mode": state.mode,
-            "since": state.since,
-            "deadline": state.deadline,
+            "armed_modes": list(state.modes),
+            "arming_modes": list(state.arming),
+            "since": state.since if state.alarm else state.arm_since,
+            "deadline": state.deadline if state.alarm else state.arm_deadline,
             "triggered_by": list(state.triggered_by),
             "refused_by": list(state.refused_by),
             "bypassed": list(state.bypassed),
@@ -133,11 +146,23 @@ class AlarmePanel(AlarmControlPanelEntity):
         self.async_write_ha_state()
 
     async def async_arm(
-        self, mode: str, code: str | None = None, force: bool = False
+        self,
+        mode: list[str],
+        code: str | None = None,
+        force: bool = False,
+        add: bool = False,
     ) -> None:
-        """Arme un mode, avec l'option « quand même »."""
+        """Arme un ou plusieurs modes, avec les options « quand même » et « en plus »."""
         await self._manager.async_arm(
-            mode, self.code_or_default_code(code), self._context, force
+            mode, self.code_or_default_code(code), self._context, force, add
+        )
+
+    async def async_disarm(
+        self, mode: list[str] | None = None, code: str | None = None
+    ) -> None:
+        """Désarme tout, ou seulement certains modes."""
+        await self._manager.async_disarm(
+            self.code_or_default_code(code), self._context, mode
         )
 
     async def async_test(self, active: bool, code: str | None = None) -> None:
@@ -152,23 +177,23 @@ class AlarmePanel(AlarmControlPanelEntity):
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         """Mode Absent."""
-        await self._manager.async_arm("armed_away", code, self._context)
+        await self._manager.async_arm(["armed_away"], code, self._context)
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
         """Mode Présent."""
-        await self._manager.async_arm("armed_home", code, self._context)
+        await self._manager.async_arm(["armed_home"], code, self._context)
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
         """Mode Nuit."""
-        await self._manager.async_arm("armed_night", code, self._context)
+        await self._manager.async_arm(["armed_night"], code, self._context)
 
     async def async_alarm_arm_vacation(self, code: str | None = None) -> None:
         """Mode Vacances."""
-        await self._manager.async_arm("armed_vacation", code, self._context)
+        await self._manager.async_arm(["armed_vacation"], code, self._context)
 
     async def async_alarm_arm_custom_bypass(self, code: str | None = None) -> None:
         """Mode Personnalisé."""
-        await self._manager.async_arm("armed_custom_bypass", code, self._context)
+        await self._manager.async_arm(["armed_custom_bypass"], code, self._context)
 
     async def async_alarm_trigger(self, code: str | None = None) -> None:
         """Bouton panique."""

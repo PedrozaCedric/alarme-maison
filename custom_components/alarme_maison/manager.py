@@ -80,6 +80,7 @@ from .const import (
     MODES,
     MOTION_CLASSES,
     NO_USER,
+    PRIORITY,
     SUB_ACTION,
     SUB_CAMERA,
     SUB_CODE,
@@ -157,15 +158,51 @@ class ActionEntry:
 class State:
     """État courant, enregistré à chaque changement."""
 
-    phase: str = DISARMED
-    mode: str | None = None
+    # Alarme en cours : « pending », « triggered » ou rien, et ses horaires.
+    alarm: str | None = None
     since: str | None = None
     deadline: str | None = None
-    force: bool = False
+    # Modes à l'origine de l'alarme en cours.
+    cause: list[str] = field(default_factory=list)
+    # Modes armés, et modes encore dans leur délai de sortie.
+    modes: list[str] = field(default_factory=list)
+    arming: list[str] = field(default_factory=list)
+    forced: list[str] = field(default_factory=list)
+    arm_since: str | None = None
+    arm_deadline: str | None = None
     changed_by: str | None = None
     triggered_by: list[str] = field(default_factory=list)
     refused_by: list[str] = field(default_factory=list)
     bypassed: list[str] = field(default_factory=list)
+
+    @property
+    def phase(self) -> str:
+        """Phase résumée ; un mode déjà armé le reste pendant l'ajout d'un autre."""
+        if self.alarm:
+            return self.alarm
+        if self.modes:
+            return ARMED
+        return ARMING if self.arming else DISARMED
+
+
+def _restore(stored: dict[str, Any]) -> State:
+    """Relit l'état enregistré, y compris celui d'avant la version 1.3."""
+    data = {k: v for k, v in stored.items() if k in State.__dataclass_fields__}
+    if "phase" in stored:
+        phase, mode = stored["phase"], stored.get("mode")
+        keys = [mode] if mode else []
+        if phase == ARMING:
+            data |= {
+                "arming": keys,
+                "forced": keys if stored.get("force") else [],
+                "arm_since": data.pop("since", None),
+                "arm_deadline": data.pop("deadline", None),
+            }
+        else:
+            data["modes"] = keys
+            if phase in (PENDING, TRIGGERED):
+                data |= {"alarm": phase, "cause": keys}
+    return State(**data)
 
 
 class AlarmManager:
@@ -211,6 +248,7 @@ class AlarmManager:
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
         self._cancel_timer: Callable[[], None] | None = None
+        self._cancel_arming: Callable[[], None] | None = None
         self._auth_lock = asyncio.Lock()
         self._failures: dict[str | None, int] = {}
         self._locked_until: dict[str | None, datetime] = {}
@@ -287,14 +325,17 @@ class AlarmManager:
             )
 
         if stored := await self._store.async_load():
-            known = State.__dataclass_fields__
-            self.state = State(**{k: v for k, v in stored.items() if k in known})
+            self.state = _restore(stored)
             self.history = stored.get("history", [])
-        if self.state.mode is not None and self.state.mode not in self.modes:
-            _LOGGER.warning(
-                "Le mode %s n'existe plus : l'alarme est désarmée", self.state.mode
-            )
-            self.state = State()
+        state = self.state
+        if gone := {*state.modes, *state.arming} - set(self.modes):
+            _LOGGER.warning("Mode supprimé, donc désarmé : %s", ", ".join(gone))
+            for name in ("modes", "arming", "forced", "cause"):
+                setattr(
+                    state, name, [k for k in getattr(state, name) if k not in gone]
+                )
+            if not state.modes and not state.arming:
+                self.state = State()
             self._save()
 
     @callback
@@ -313,6 +354,8 @@ class AlarmManager:
         if self.state.deadline:
             # Un délai échu pendant l'arrêt est traité tout de suite.
             self._schedule(dt_util.parse_datetime(self.state.deadline))
+        if self.state.arm_deadline:
+            self._schedule_arming(dt_util.parse_datetime(self.state.arm_deadline))
         for entity_id in sorted(sensors):
             if self._is_open(entity_id):
                 self._evaluate(entity_id)
@@ -324,6 +367,8 @@ class AlarmManager:
     async def async_stop(self) -> None:
         """Libère tout ; l'état reste enregistré."""
         self._stop_timer()
+        # Sans effacer l'heure prévue : l'armement reprend au redémarrage.
+        self._schedule_arming(None)
         self._stop_test()
         if self._cancel_silent:
             self._cancel_silent()
@@ -356,14 +401,36 @@ class AlarmManager:
         )
 
     @property
-    def mode(self) -> Mode | None:
-        return self.modes.get(self.state.mode) if self.state.mode else None
+    def active(self) -> list[Mode]:
+        """Modes armés (sans ceux qui sont encore dans leur délai de sortie)."""
+        return [self.modes[key] for key in self.state.modes]
+
+    @property
+    def watched(self) -> list[str]:
+        """Capteurs des modes armés, sans doublon."""
+        return list(dict.fromkeys(e for mode in self.active for e in mode.sensors))
+
+    def _sorted(self, keys: Iterable[str]) -> list[str]:
+        """Modes dans l'ordre d'affichage."""
+        keys = set(keys)
+        return [key for key in self.modes if key in keys]
+
+    def _containing(self, sensors: list[str]) -> list[str]:
+        """Modes armés qui surveillent ces capteurs, sinon tous les modes armés."""
+        return [
+            mode.key
+            for mode in self.active
+            if any(e in mode.sensors for e in sensors)
+        ] or list(self.state.modes)
+
+    def mode_names(self, keys: Iterable[str]) -> str:
+        return " + ".join(self.modes[k].name for k in keys if k in self.modes)
 
     @property
     def ha_state(self) -> str:
         """État au format alarm_control_panel."""
-        if self.state.phase == ARMED and self.state.mode:
-            return self.state.mode
+        if self.state.phase == ARMED:
+            return next(key for key in PRIORITY if key in self.state.modes)
         return self.state.phase
 
     def _is_open(self, entity_id: str) -> bool:
@@ -401,39 +468,67 @@ class AlarmManager:
     # ------------------------------------------------------------------ commandes
 
     async def async_arm(
-        self, key: str, code: str | None, context: Context | None, force: bool = False
+        self,
+        keys: list[str],
+        code: str | None,
+        context: Context | None,
+        force: bool = False,
+        add: bool = False,
     ) -> None:
-        """Arme un mode, après vérification du code."""
-        if (mode := self.modes.get(key)) is None:
+        """Arme un ou plusieurs modes, à la place des modes armés ou en plus (add)."""
+        if not keys or any(key not in self.modes for key in keys):
             raise _error("unknown_mode")
         self._check_can_arm()
-        # Déjà armée : changer de mode revient à désarmer, donc même exigence.
+        # Remplacer un mode armé revient à le désarmer, donc même exigence ; en
+        # ajouter un ne retire aucune protection.
         author = await self._authorize(
-            code, context, disarm=self.state.phase != DISARMED
+            code, context, disarm=self.state.phase != DISARMED and not add
         )
         # L'état a pu changer pendant la vérification du code.
         self._check_can_arm()
         self._stop_test()
 
-        if not (force or mode.ignore_open):
+        if add:
+            keys = [k for k in keys if k not in self.state.modes]
+            if not keys:
+                return
+        keys = self._sorted(keys)
+        for key in keys:
+            mode = self.modes[key]
+            if force or mode.ignore_open:
+                continue
             opened = self.open_sensors(mode)
             if mode.exit_delay:
                 # On peut encore sortir par une porte temporisée.
                 opened = [e for e in opened if e in mode.immediate]
             if opened:
-                self._refuse(mode, opened, author)
+                self._refuse([key], opened, author)
                 raise _error("sensors_open", sensors=self.names(opened))
 
-        self.state = State(
-            phase=ARMING,
-            mode=key,
-            force=force,
-            changed_by=author,
-            bypassed=[e for e in self.always if self._is_open(e)],
+        now = dt_util.utcnow()
+        deadline = now + timedelta(
+            seconds=max(self.modes[key].exit_delay for key in keys)
         )
-        if mode.exit_delay:
-            self._enter(ARMING, mode.exit_delay)
-            self._fire([EV_ARMING])
+        if add:
+            state = self.state
+            if state.arm_deadline:
+                # Un autre mode est déjà en cours d'armement : on attend le plus long.
+                deadline = max(deadline, dt_util.parse_datetime(state.arm_deadline))
+        else:
+            state = self.state = State(
+                bypassed=[e for e in self.always if self._is_open(e)]
+            )
+        state.changed_by = author
+        state.refused_by = []
+        state.arming = self._sorted([*state.arming, *keys])
+        if force:
+            state.forced = self._sorted([*state.forced, *keys])
+        state.arm_since = now.isoformat()
+        state.arm_deadline = deadline.isoformat()
+        if deadline > now:
+            self._schedule_arming(deadline)
+            self._changed()
+            self._fire([EV_ARMING], modes=keys)
         else:
             self._finish_arming()
 
@@ -441,27 +536,57 @@ class AlarmManager:
         if self.state.phase in (PENDING, TRIGGERED):
             raise _error("disarm_first")
 
-    async def async_disarm(self, code: str | None, context: Context | None) -> None:
-        """Désarme, après vérification du code."""
+    async def async_disarm(
+        self,
+        code: str | None,
+        context: Context | None,
+        keys: list[str] | None = None,
+    ) -> None:
+        """Désarme tout, ou seulement certains modes, après vérification du code."""
+        if keys and any(key not in self.modes for key in keys):
+            raise _error("unknown_mode")
         author = await self._authorize(code, context, disarm=True)
-        if self.state.phase == DISARMED:
+        previous = self.state
+        on = [*previous.modes, *previous.arming]
+        if keys and set(on) - set(keys):
+            self._disarm_some([k for k in on if k in keys], author)
+            return
+        if previous.phase == DISARMED:
             # Alarme déjà finie toute seule (fumée…) : arrêter au moins les rappels.
             if self.phone:
                 await self.phone.async_cancel()
             return
-        previous = self.state
-        if previous.phase == TRIGGERED:
+        if previous.alarm == TRIGGERED:
             self._close_history(author or "")
         self.state = State(
             changed_by=author,
             # Un capteur permanent encore actif ne relance pas l'alarme tout de suite.
             bypassed=[e for e in self.always if self._is_open(e)],
         )
-        self._enter(DISARMED)
+        self._stop_arming()
+        self._set_alarm(None)
         events = [EV_DISARMED]
-        if previous.phase == TRIGGERED:
+        if previous.alarm == TRIGGERED:
             events.insert(0, EV_ENDED)
-        self._fire(events, mode=previous.mode, sensors=previous.triggered_by)
+        self._fire(events, modes=self._sorted(on), sensors=previous.triggered_by)
+
+    @callback
+    def _disarm_some(self, keys: list[str], author: str | None) -> None:
+        """Retire quelques modes ; les autres restent armés."""
+        # Pendant une alarme, il faut tout désarmer.
+        self._check_can_arm()
+        if not keys:
+            return
+        state = self.state
+        for name in ("modes", "arming", "forced"):
+            setattr(state, name, [k for k in getattr(state, name) if k not in keys])
+        if not state.arming:
+            self._stop_arming()
+        state.changed_by = author
+        kept = {*self.always, *self.watched}
+        state.bypassed = [e for e in state.bypassed if e in kept]
+        self._changed()
+        self._fire([EV_DISARMED], modes=self._sorted(keys), sensors=[])
 
     @callback
     def async_trigger(self) -> None:
@@ -597,13 +722,13 @@ class AlarmManager:
     @callback
     def _evaluate(self, entity_id: str) -> None:
         """Décide quoi faire d'un capteur qui vient de s'activer."""
-        state, mode = self.state, self.mode
+        state = self.state
         if entity_id in state.bypassed:
             return
         always = entity_id in self.always
         if state.phase == TRIGGERED:
             if entity_id not in state.triggered_by and (
-                always or (mode and entity_id in mode.sensors)
+                always or entity_id in self.watched
             ):
                 state.triggered_by.append(entity_id)
                 if self.history:
@@ -612,36 +737,47 @@ class AlarmManager:
             return
         if always:
             self._trigger([entity_id])
-        elif mode is None or state.phase == ARMING or entity_id not in mode.sensors:
+        elif entity_id not in self.watched:
             return
-        elif (others := self._confirmed(entity_id, mode)) is None:
+        elif (others := self._confirmed(entity_id)) is None:
             if state.phase == ARMED:
-                self._fire([EV_SUSPECT], sensors=[entity_id])
+                self._fire(
+                    [EV_SUSPECT],
+                    modes=self._containing([entity_id]),
+                    sensors=[entity_id],
+                )
         else:
             sensors = [*others, entity_id]
-            if any(e in mode.immediate for e in sensors):
+            # Plusieurs modes armés : le plus strict l'emporte.
+            if any(e in mode.immediate for mode in self.active for e in sensors):
                 self._trigger(sensors)
             elif state.phase == ARMED:
-                if not mode.entry_delay:
+                delay = min(
+                    mode.entry_delay
+                    for mode in self.active
+                    if any(e in mode.delayed for e in sensors)
+                )
+                if not delay:
                     self._trigger(sensors)
                     return
                 state.triggered_by = sensors
-                self._enter(PENDING, mode.entry_delay)
+                state.cause = self._containing(sensors)
+                self._set_alarm(PENDING, delay)
                 self._fire([EV_PENDING])
 
     @callback
-    def _confirmed(self, entity_id: str, mode: Mode) -> list[str] | None:
+    def _confirmed(self, entity_id: str) -> list[str] | None:
         """Double détection : autres capteurs qui confirment, ou None s'il en manque.
 
-        S'il ne reste pas deux capteurs à confirmer en état de marche dans ce
-        mode, un seul suffit : l'alarme ne doit pas devenir muette.
+        S'il ne reste pas deux capteurs à confirmer en état de marche dans les
+        modes armés, un seul suffit : l'alarme ne doit pas devenir muette.
         """
         if entity_id not in self.confirm:
             return []
-        lost = set(self.unavailable_sensors(mode))
+        lost = {e for mode in self.active for e in self.unavailable_sensors(mode)}
         group = [
             e
-            for e in dict.fromkeys(mode.sensors)
+            for e in self.watched
             if e in self.confirm and e not in lost and e not in self.state.bypassed
         ]
         if len(group) < 2:
@@ -668,9 +804,7 @@ class AlarmManager:
             self._cancel_silent = None
         if not self.silent_delay:
             return
-        watched = list(self.always)
-        if self.mode and self.state.phase != ARMING:
-            watched += self.mode.sensors
+        watched = [*self.always, *self.watched]
         now = dt_util.utcnow()
         since = {
             e: self._silent_since.get(e, now)
@@ -695,7 +829,7 @@ class AlarmManager:
                 persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_silent")
             self._notify()
         if new:
-            self._fire([EV_SILENT], sensors=new)
+            self._fire([EV_SILENT], modes=self._containing(new), sensors=new)
         waiting = [since[e] for e in since if e not in silent]
         if waiting:
             due = min(waiting) + self.silent_delay - now
@@ -706,21 +840,22 @@ class AlarmManager:
     @callback
     def _trigger(self, sensors: list[str]) -> None:
         self._stop_test()
-        if self.state.phase == PENDING:
+        if self.state.alarm == PENDING:
             sensors = list(dict.fromkeys([*self.state.triggered_by, *sensors]))
         self.state.triggered_by = sensors
+        self.state.cause = self._containing(sensors)
         self.history.insert(
             0,
             {
                 "start": dt_util.utcnow().isoformat(),
                 "sensors": [self.names([e]) for e in sensors],
-                "mode": self.mode.name if self.mode else None,
+                "mode": self.mode_names(self.state.cause) or None,
                 "end": None,
                 "by": None,
             },
         )
         del self.history[HISTORY_SIZE:]
-        self._enter(TRIGGERED, self.trigger_time)
+        self._set_alarm(TRIGGERED, self.trigger_time)
         self._fire([EV_TRIGGERED])
 
     @callback
@@ -731,69 +866,103 @@ class AlarmManager:
             self.history[0]["by"] = author
 
     @callback
-    def _refuse(self, mode: Mode, opened: list[str], author: str | None) -> None:
+    def _refuse(
+        self, keys: list[str], opened: list[str], author: str | None
+    ) -> None:
         self.state.refused_by = opened
         self._save()
         self._notify()
-        self._fire([EV_REFUSED], mode=mode.key, sensors=opened, user=author)
+        self._fire([EV_REFUSED], modes=keys, sensors=opened, user=author)
 
     @callback
-    def _finish_arming(self) -> None:
-        mode = self.mode
-        assert mode is not None
-        opened = self.open_sensors(mode)
-        if opened and not (self.state.force or mode.ignore_open):
-            author = self.state.changed_by
-            self.state = State(changed_by=author, bypassed=self.state.bypassed)
-            self._enter(DISARMED)
-            self._refuse(mode, opened, author)
-            return
-        self._bypass_open()
-        self._enter(ARMED)
-        self._fire([EV_ARMED])
+    def _finish_arming(self, _now: datetime | None = None) -> None:
+        """Fin du délai de sortie : chaque mode s'arme, ou est refusé, séparément."""
+        self._cancel_arming = None if _now else self._cancel_arming
+        self._stop_arming()
+        state = self.state
+        keys, forced = state.arming, state.forced
+        state.arming, state.forced = [], []
+        refused: list[str] = []
+        opened: list[str] = []
+        for key in keys:
+            mode = self.modes[key]
+            still = self.open_sensors(mode)
+            if still and key not in forced and not mode.ignore_open:
+                refused.append(key)
+                opened += [e for e in still if e not in opened]
+        ready = [key for key in keys if key not in refused]
+        if ready:
+            state.modes = self._sorted([*state.modes, *ready])
+            self._bypass_open([e for key in ready for e in self.modes[key].sensors])
+        self._hits = {}
+        self._changed()
+        if refused:
+            self._refuse(refused, opened, state.changed_by)
+        if ready:
+            self._fire([EV_ARMED], modes=ready)
 
     @callback
-    def _bypass_open(self) -> None:
+    def _bypass_open(self, sensors: list[str]) -> None:
         """Ignore ce qui est encore actif, jusqu'au retour au repos."""
-        watched = [*self.always, *(self.mode.sensors if self.mode else [])]
         self.state.bypassed = list(
             dict.fromkeys(
-                [*self.state.bypassed, *(e for e in watched if self._is_open(e))]
+                [
+                    *self.state.bypassed,
+                    *(e for e in [*self.always, *sensors] if self._is_open(e)),
+                ]
             )
         )
 
     @callback
     def _timer_done(self, _now: datetime) -> None:
         self._cancel_timer = None
-        phase = self.state.phase
-        if phase == ARMING:
-            self._finish_arming()
-        elif phase == PENDING:
+        state = self.state
+        if state.alarm == PENDING:
             self._trigger([])
-        elif phase == TRIGGERED:
-            sensors = self.state.triggered_by
+        elif state.alarm == TRIGGERED:
+            sensors, cause = state.triggered_by, state.cause
             self._close_history(None)
-            self._bypass_open()
-            self.state.triggered_by = []
-            self._enter(ARMED if self.state.mode else DISARMED)
-            self._fire([EV_ENDED], sensors=sensors)
+            self._bypass_open(self.watched)
+            state.triggered_by, state.cause = [], []
+            self._set_alarm(None)
+            self._fire([EV_ENDED], modes=cause, sensors=sensors)
 
     @callback
-    def _enter(self, phase: str, seconds: int = 0) -> None:
-        """Change d'état et programme la fin éventuelle."""
+    def _set_alarm(self, alarm: str | None, seconds: int = 0) -> None:
+        """Change l'alarme en cours et programme la fin éventuelle."""
         now = dt_util.utcnow()
-        self.state.phase = phase
-        self.state.since = now.isoformat()
+        self.state.alarm = alarm
+        self.state.since = now.isoformat() if alarm else None
         self.state.deadline = None
         self._stop_timer()
-        if seconds:
+        if alarm and seconds:
             deadline = now + timedelta(seconds=seconds)
             self.state.deadline = deadline.isoformat()
             self._schedule(deadline)
         self._hits = {}
+        self._changed()
+
+    @callback
+    def _changed(self) -> None:
+        """Enregistre et publie l'état."""
         self._save()
         self._check_silent()
         self._notify()
+
+    @callback
+    def _schedule_arming(self, deadline: datetime | None) -> None:
+        if self._cancel_arming:
+            self._cancel_arming()
+            self._cancel_arming = None
+        if deadline:
+            self._cancel_arming = async_track_point_in_utc_time(
+                self.hass, self._finish_arming, deadline
+            )
+
+    @callback
+    def _stop_arming(self) -> None:
+        self._schedule_arming(None)
+        self.state.arm_since = self.state.arm_deadline = None
 
     @callback
     def _schedule(self, deadline: datetime | None) -> None:
@@ -831,16 +1000,19 @@ class AlarmManager:
         self,
         events: list[str],
         *,
-        mode: str | None = None,
+        modes: list[str] | None = None,
         sensors: list[str] | None = None,
         user: str | None = None,
     ) -> None:
         """Publie l'événement et lance les actions concernées (une fois chacune)."""
-        key = mode or self.state.mode
+        if modes is None:
+            state = self.state
+            modes = state.cause if state.alarm else [*state.modes, *state.arming]
         sensors = self.state.triggered_by if sensors is None else sensors
         base = {
-            "mode": key,
-            "mode_nom": self.modes[key].name if key in self.modes else "",
+            "mode": modes[0] if modes else None,
+            "modes": list(modes),
+            "mode_nom": self.mode_names(modes),
             "capteurs": list(sensors),
             "capteur": self.names(sensors),
             "utilisateur": user or self.state.changed_by or "",
@@ -854,7 +1026,7 @@ class AlarmManager:
             self.hass.async_create_task(
                 self.phone.async_alarm(call, camera), f"{DOMAIN} call"
             )
-        elif self.phone and EV_DISARMED in events:
+        elif self.phone and EV_DISARMED in events and self.state.phase == DISARMED:
             self.hass.async_create_task(self.phone.async_cancel(), f"{DOMAIN} call")
         if self.phone and EV_DURESS in events:
             self.hass.async_create_task(
@@ -862,10 +1034,12 @@ class AlarmManager:
             )
 
         # Fin d'alerte : une sirène en boucle ne doit pas continuer.
-        stop = EV_DISARMED in events or EV_ENDED in events
+        stop = EV_ENDED in events or (
+            EV_DISARMED in events and self.state.phase == DISARMED
+        )
         for action in self.actions:
             hits = [e for e in events if e in action.events]
-            if hits and action.modes and key not in action.modes:
+            if hits and action.modes and not action.modes & set(modes):
                 hits = []
             if hits or stop:
                 variables = {"evenement": hits[-1], **base} if hits else None

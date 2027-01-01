@@ -8,6 +8,7 @@ arm:
       required: true
       selector:
         select:
+          multiple: true
           translation_key: mode
           options:
             - armed_away
@@ -23,6 +24,31 @@ arm:
       default: false
       selector:
         boolean:
+    add:
+      default: false
+      selector:
+        boolean:
+disarm:
+  target:
+    entity:
+      integration: alarme_maison
+      domain: alarm_control_panel
+  fields:
+    mode:
+      selector:
+        select:
+          multiple: true
+          translation_key: mode
+          options:
+            - armed_away
+            - armed_home
+            - armed_night
+            - armed_vacation
+            - armed_custom_bypass
+    code:
+      selector:
+        text:
+          type: password
 test:
   target:
     entity:

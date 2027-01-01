@@ -381,3 +381,75 @@ async def test_flows_120(hass):
     r = await hass.config_entries.options.async_configure(r["flow_id"], {**base, "confirm_sensors": ["binary_sensor.motion"]}); assert r["errors"] == {"confirm_sensors": "confirm_two"}
     r = await hass.config_entries.options.async_configure(r["flow_id"], base); assert r["type"] == "create_entry"
     await hass.async_block_till_done(); assert entry.runtime_data.cameras == {"binary_sensor.window": "camera.x"}
+
+
+def zone(key, name, sensor, **kw):
+    return sub("mode", name, **{"mode": key, "immediate_sensors": [f"binary_sensor.{sensor}"], "delayed_sensors": [], "exit_delay": 0, "entry_delay": 0, "ignore_open": False, **kw})
+
+def at(hass, k): return hass.states.get(E).attributes[k]
+
+async def test_several_modes(hass, freezer):
+    hass.states.async_set("binary_sensor.garage", "off", {"device_class": "door"})
+    calls = async_mock_service(hass, "test", "go")
+    act = sub("action", "Garage", events=["triggered", "ended"], modes=["armed_custom_bypass"], actions=[{"action": "test.go", "data": {"m": "{{ evenement }}|{{ mode_nom }}"}}])
+    ev = async_capture_events(hass, "alarme_maison_evenement")
+    await setup(hass, [zone("armed_night", "Nuit", "window"), zone("armed_custom_bypass", "Garage", "garage"), zone("armed_home", "Jardin", "motion", exit_delay=20), code("A", "1111"), act])
+    await call(hass, "arm", domain=D, mode=["armed_custom_bypass", "armed_night"], code="1111")
+    assert st(hass) == "armed_night" and at(hass, "armed_modes") == ["armed_night", "armed_custom_bypass"]
+    assert ev[-1].data["mode_nom"] == "Nuit + Garage"
+    # Ajout avec délai de sortie : les autres protègent toujours.
+    await call(hass, "arm", domain=D, mode="armed_home", code="1111", add=True)
+    assert st(hass) == "armed_night" and at(hass, "arming_modes") == ["armed_home"] and at(hass, "deadline")
+    on(hass, "garage"); await hass.async_block_till_done(); assert st(hass) == "triggered"
+    assert at(hass, "history")[0]["mode"] == "Garage"
+    with pytest.raises(ServiceValidationError): await call(hass, "disarm", domain=D, mode=["armed_night"], code="1111")
+    await go(hass, freezer, 21); assert st(hass) == "triggered" and at(hass, "armed_modes") == ["armed_home", "armed_night", "armed_custom_bypass"]
+    await go(hass, freezer, 40); assert st(hass) == "armed_night"
+    assert [c.data["m"] for c in calls] == ["triggered|Garage", "ended|Garage"]
+    # Un seul mode désarmé.
+    hass.states.async_set("binary_sensor.garage", "off"); await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError): await call(hass, "disarm", domain=D, mode=["armed_custom_bypass"], code="9")
+    await call(hass, "disarm", domain=D, mode=["armed_custom_bypass"], code="1111")
+    assert ev[-1].data["evenement"] == "disarmed" and ev[-1].data["mode_nom"] == "Garage"
+    on(hass, "garage"); await hass.async_block_till_done(); assert st(hass) == "armed_night"
+    on(hass, "window", "window"); await hass.async_block_till_done(); assert st(hass) == "triggered" and len(calls) == 2
+    await call(hass, "alarm_disarm", code="1111"); assert st(hass) == "disarmed" and at(hass, "armed_modes") == []
+    off(hass); await hass.async_block_till_done()
+    # Les commandes standard remplacent ; retirer le dernier mode désarme.
+    await call(hass, "alarm_arm_night", code="1111"); hass.states.async_set("binary_sensor.garage", "off")
+    await call(hass, "alarm_arm_custom_bypass", code="1111"); assert at(hass, "armed_modes") == ["armed_custom_bypass"]
+    await call(hass, "disarm", domain=D, mode="armed_custom_bypass", code="1111"); assert st(hass) == "disarmed"
+
+async def test_modes_strictest_and_refusal(hass, freezer):
+    hass.states.async_set("binary_sensor.garage", "off", {"device_class": "door"})
+    g = zone("armed_custom_bypass", "Garage", "garage", immediate_sensors=[], delayed_sensors=["binary_sensor.door", "binary_sensor.garage"], exit_delay=10, entry_delay=5)
+    entry = await setup(hass, [away(exit_delay=30, entry_delay=20), g, zone("armed_night", "Nuit", "door")], code_to_arm=False)
+    await call(hass, "arm", domain=D, mode=["armed_away", "armed_custom_bypass"]); assert st(hass) == "arming"
+    on(hass, "garage"); await go(hass, freezer, 11); assert st(hass) == "arming"  # le délai le plus long
+    await go(hass, freezer, 20)
+    assert at(hass, "armed_modes") == ["armed_away"] and at(hass, "refused_by") == ["binary_sensor.garage"]
+    hass.states.async_set("binary_sensor.garage", "off"); await call(hass, "arm", domain=D, mode="armed_custom_bypass", add=True)
+    # Rechargement pendant l'ajout.
+    assert await hass.config_entries.async_reload(entry.entry_id); await hass.async_block_till_done()
+    assert at(hass, "arming_modes") == ["armed_custom_bypass"]; await go(hass, freezer, 11)
+    assert at(hass, "armed_modes") == ["armed_away", "armed_custom_bypass"] and at(hass, "refused_by") == []
+    on(hass, "door"); await hass.async_block_till_done(); assert st(hass) == "pending"
+    await go(hass, freezer, 6); assert st(hass) == "triggered"  # délai d'entrée le plus court
+    await call(hass, "alarm_disarm"); off(hass); await hass.async_block_till_done()
+    await call(hass, "arm", domain=D, mode=["armed_away", "armed_night"]); await go(hass, freezer, 31)
+    on(hass, "door"); await hass.async_block_till_done(); assert st(hass) == "triggered"  # immédiat l'emporte
+
+async def test_add_needs_only_arm_right(hass):
+    await setup(hass, [away(exit_delay=0), zone("armed_night", "Nuit", "motion"), code("B", "2222", disarm=False)])
+    await call(hass, "arm", domain=D, mode="armed_away", code="2222")
+    await call(hass, "arm", domain=D, mode="armed_night", code="2222", add=True); assert len(at(hass, "armed_modes")) == 2
+    for s, d in (("arm", {"mode": "armed_night"}), ("disarm", {"mode": "armed_night"})):
+        with pytest.raises(ServiceValidationError): await call(hass, s, domain=D, code="2222", **d)
+    assert len(at(hass, "armed_modes")) == 2
+
+@pytest.mark.parametrize(("phase", "after"), [("armed", "armed_away"), ("arming", "arming"), ("triggered", "triggered"), ("disarmed", "disarmed")])
+async def test_upgrade_from_12(hass, hass_storage, phase, after):
+    until = (dt_util.utcnow() + timedelta(seconds=50)).isoformat()
+    hass_storage["alarme_maison.state"] = {"version": 1, "key": "alarme_maison.state", "data": {"phase": phase, "mode": None if phase == "disarmed" else "armed_away", "since": until,
+        "deadline": until if phase in ("arming", "triggered") else None, "force": False, "changed_by": "A", "triggered_by": [], "refused_by": [], "bypassed": [], "history": []}}
+    await setup(hass, [away()]); assert st(hass) == after

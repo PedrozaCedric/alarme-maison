@@ -253,11 +253,11 @@
   "services": {
     "arm": {
       "name": "Armer",
-      "description": "Arme un mode, avec la possibilité d'ignorer les ouvertures.",
+      "description": "Arme un ou plusieurs modes, avec la possibilité d'ignorer les ouvertures.",
       "fields": {
         "mode": {
-          "name": "Mode",
-          "description": "Mode à armer."
+          "name": "Modes",
+          "description": "Modes à armer."
         },
         "code": {
           "name": "Code",
@@ -266,6 +266,10 @@
         "force": {
           "name": "Armer quand même",
           "description": "Ignore les ouvertures jusqu'à leur fermeture."
+        },
+        "add": {
+          "name": "En plus",
+          "description": "Garde les modes déjà armés. Sinon, ils sont remplacés."
         }
       }
     },
@@ -280,6 +284,20 @@
         "code": {
           "name": "Code",
           "description": "Code d'un utilisateur, pour démarrer."
+        }
+      }
+    },
+    "disarm": {
+      "name": "Désarmer",
+      "description": "Désarme tout, ou seulement certains modes.",
+      "fields": {
+        "mode": {
+          "name": "Modes",
+          "description": "Modes à désarmer. Vide = tout."
+        },
+        "code": {
+          "name": "Code",
+          "description": "Code d'un utilisateur."
         }
       }
     }

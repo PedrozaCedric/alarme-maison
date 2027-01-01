@@ -36,6 +36,31 @@ entity: alarm_control_panel.alarme_maison
 - Les détecteurs de mouvement ne bloquent jamais l'armement.
 - Un capteur qui ne répond pas est affiché sur la carte, mais ne bloque pas.
 
+## Plusieurs modes à la fois
+
+Sur la carte, toucher plusieurs modes avant de taper le code les arme ensemble. Une
+fois l'alarme armée :
+
+- toucher un autre mode l'ajoute ; les modes déjà armés restent actifs pendant son
+  délai de sortie ;
+- toucher un mode armé le désarme seul ;
+- taper le code sans rien choisir désarme tout. C'est obligatoire pendant une alarme.
+
+Si un capteur est dans plusieurs modes armés, le plus strict l'emporte : immédiat avant
+temporisé, puis le délai d'entrée le plus court. `mode_nom` et le filtre des actions
+suivent le ou les modes qui contiennent le capteur en cause.
+
+Home Assistant n'affiche qu'un état : Absent, sinon Vacances, Nuit, Présent ou
+Personnalisé. La liste complète est dans l'attribut `armed_modes` :
+
+```yaml
+condition: template
+value_template: "{{ 'armed_night' in state_attr('alarm_control_panel.alarme_maison', 'armed_modes') }}"
+```
+
+Les commandes standard de Home Assistant (carte Tuile, fenêtre de l'entité, assistants
+vocaux) n'arment qu'un mode et remplacent les autres.
+
 ## Codes
 
 - Un utilisateur connecté qui a un code ne peut utiliser que le sien.
@@ -120,8 +145,13 @@ en cause, date, mode et fin. Il est conservé après un redémarrage.
 ```yaml
 - action: alarme_maison.arm
   target: {entity_id: alarm_control_panel.alarme_maison}
-  data: {mode: armed_night, code: !secret code_alarme}
+  data:
+    mode: [armed_night, armed_custom_bypass]   # ou un seul
+    code: !secret code_alarme
+    add: true                                  # garde les modes déjà armés
 ```
+
+`alarme_maison.disarm` accepte aussi `mode`, pour ne désarmer que certains modes.
 
 L'événement `alarme_maison_evenement` est publié à chaque étape.
 
