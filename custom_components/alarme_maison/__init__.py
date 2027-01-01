@@ -32,12 +32,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlarmeConfigEntry) -> bool:
     """Démarre l'alarme."""
+    # En premier : un changement fait pendant la mise en route ne doit pas être perdu.
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
     manager = AlarmManager(hass, entry)
     await manager.async_load()
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     manager.async_start()
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 
 

@@ -453,3 +453,34 @@ async def test_upgrade_from_12(hass, hass_storage, phase, after):
     hass_storage["alarme_maison.state"] = {"version": 1, "key": "alarme_maison.state", "data": {"phase": phase, "mode": None if phase == "disarmed" else "armed_away", "since": until,
         "deadline": until if phase in ("arming", "triggered") else None, "force": False, "changed_by": "A", "triggered_by": [], "refused_by": [], "bypassed": [], "history": []}}
     await setup(hass, [away()]); assert st(hass) == after
+
+async def test_zones(hass):
+    hass.states.async_set("binary_sensor.garage", "off", {"device_class": "door"})
+    entry = await setup(hass, [away(exit_delay=0), zone("armed_custom_bypass", "Cave", "motion")], code_to_arm=False)
+    f = hass.config_entries.subentries
+    async def add(kind="mode", **data):
+        r = await f.async_init((entry.entry_id, kind), context={"source": "user"})
+        r = await f.async_configure(r["flow_id"], data); await hass.async_block_till_done(); return r
+    z = {"mode": "zone", "delayed_sensors": [], "exit_delay": 0, "entry_delay": 0, "ignore_open": False}
+    assert (await add(**z, immediate_sensors=["binary_sensor.garage"]))["errors"] == {"name": "name_required"}
+    assert (await add(**z, name="cave", immediate_sensors=["binary_sensor.garage"]))["errors"] == {"name": "name_exists"}
+    r = await add(**z, name="Garage", icon="mdi:garage", immediate_sensors=["binary_sensor.garage"]); assert r["data"]["mode"] == "zone_garage"
+    assert (await add(**z, name="Abri de jardin", immediate_sensors=["binary_sensor.door"]))["data"]["mode"] == "zone_abri_de_jardin"
+    assert [m["key"] for m in at(hass, "modes")] == ["armed_away", "armed_custom_bypass", "zone_garage", "zone_abri_de_jardin"]
+    assert at(hass, "modes")[2]["icon"] == "mdi:garage"
+    # Renommée : même clé ; son ancien nom redevient libre sans collision.
+    s = next(s for s in entry.subentries.values() if s.title == "Garage")
+    r = await f.async_init((entry.entry_id, "mode"), context={"source": "reconfigure", "subentry_id": s.subentry_id})
+    r = await f.async_configure(r["flow_id"], {**{k: v for k, v in z.items() if k != "mode"}, "name": "Box", "immediate_sensors": ["binary_sensor.garage"]})
+    assert r["reason"] == "reconfigure_successful"; await hass.async_block_till_done()
+    assert (await add(**z, name="Garage", immediate_sensors=["binary_sensor.smoke"]))["data"]["mode"] == "zone_garage_2"
+    calls = async_mock_service(hass, "test", "go")
+    assert (await add("action", name="A", events=["triggered"], modes=["zone_garage"], actions=[{"action": "test.go", "data": {"m": "{{ mode_nom }}"}}]))["type"] == "create_entry"
+    await call(hass, "arm", domain=D, mode=["zone_garage", "zone_abri_de_jardin"])
+    assert st(hass) == "armed_custom_bypass" and at(hass, "armed_modes") == ["zone_garage", "zone_abri_de_jardin"]
+    await call(hass, "arm", domain=D, mode="armed_away", add=True); assert st(hass) == "armed_away"
+    await call(hass, "disarm", domain=D, mode="armed_away"); assert st(hass) == "armed_custom_bypass"
+    with pytest.raises(ServiceValidationError): await call(hass, "arm", domain=D, mode="zone_rien")
+    on(hass, "garage"); await hass.async_block_till_done()
+    assert st(hass) == "triggered" and [c.data["m"] for c in calls] == ["Box"]
+    await call(hass, "alarm_disarm"); assert st(hass) == "disarmed"

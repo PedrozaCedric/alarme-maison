@@ -18,7 +18,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AlarmeConfigEntry
-from .const import DOMAIN, MODES, VERSION
+from .const import DOMAIN, VERSION
 from .manager import AlarmManager
 
 FEATURES = {
@@ -30,7 +30,7 @@ FEATURES = {
 }
 
 # Un mode seul reste accepté, comme avant la version 1.3.
-MODE_LIST = vol.All(cv.ensure_list, [vol.In(list(MODES))], vol.Length(min=1))
+MODE_LIST = vol.All(cv.ensure_list, [cv.string], vol.Length(min=1))
 
 
 async def async_setup_entry(
@@ -89,7 +89,8 @@ class AlarmePanel(AlarmControlPanelEntity):
         )
         features = Feature.TRIGGER
         for key in self._manager.modes:
-            features |= FEATURES[key]
+            # Les zones s'arment par la carte ou par alarme_maison.arm.
+            features |= FEATURES.get(key, Feature(0))
         self._attr_supported_features = features
         self._attr_code_format = CodeFormat.NUMBER if self._manager.codes else None
         self._attr_code_arm_required = bool(
@@ -130,6 +131,7 @@ class AlarmePanel(AlarmControlPanelEntity):
                 {
                     "key": mode.key,
                     "name": mode.name,
+                    "icon": mode.icon,
                     "open": manager.open_sensors(mode),
                     "unavailable": manager.unavailable_sensors(mode),
                 }

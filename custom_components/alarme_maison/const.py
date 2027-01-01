@@ -3,7 +3,7 @@
 from typing import Final
 
 DOMAIN: Final = "alarme_maison"
-VERSION: Final = "1.3.0"
+VERSION: Final = "1.4.0"
 STATIC_URL: Final = "/alarme_maison_static"
 BUS_EVENT: Final = "alarme_maison_evenement"
 
@@ -65,6 +65,10 @@ CONF_SENSORS: Final = "sensors"
 CONF_EVENTS: Final = "events"
 CONF_MODES: Final = "modes"
 CONF_ACTIONS: Final = "actions"
+
+# Zone libre : autant qu'on veut. Sa clé est « zone_ » suivi de son premier nom.
+ZONE: Final = "zone"
+CONF_ICON: Final = "icon"
 
 MODES: Final = {
     "armed_away": "Absent",

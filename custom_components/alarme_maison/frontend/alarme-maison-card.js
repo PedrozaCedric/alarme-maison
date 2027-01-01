@@ -239,13 +239,15 @@ class AlarmeMaisonCard extends HTMLElement {
     const modes = attrs.modes || [];
     const label = (keys) => modes.filter((m) => (keys || []).includes(m.key)).map((m) => m.name).join(" + ");
     const adding = label(attrs.arming_modes);
+    const armed = modes.filter((m) => (attrs.armed_modes || []).includes(m.key));
+    const armedIcon = (armed.length === 1 && armed[0].icon) || ICONS[phase] || "mdi:shield";
     const test = phase === "disarmed" ? attrs.test : null;
     const by = attrs.changed_by ? `par ${attrs.changed_by}` : "";
     const cls = phase.startsWith("armed_") ? "armed" : phase;
     const view = {
       disarmed: ["mdi:shield-off-outline", "Désarmée", by],
       arming: ["mdi:shield-outline", `Armement · ${adding}`, "Quitte la maison"],
-      armed: [ICONS[phase], `Armée · ${label(attrs.armed_modes)}`, adding ? `Armement de ${adding}…` : by],
+      armed: [armedIcon, `Armée · ${label(attrs.armed_modes)}`, adding ? `Armement de ${adding}…` : by],
       pending: ["mdi:shield-alert-outline", "Tape ton code", this._names(attrs.triggered_by)],
       triggered: [
         "mdi:bell-ring", "Alarme !",
@@ -260,7 +262,7 @@ class AlarmeMaisonCard extends HTMLElement {
     const parts = [];
     const countdown = attrs.deadline && (cls === "pending" || (attrs.arming_modes || []).length > 0) && cls !== "triggered";
     parts.push(`<div class="head">
-      <div class="badge"><ha-icon icon="${view[0]}"></ha-icon></div>
+      <div class="badge"><ha-icon icon="${esc(view[0])}"></ha-icon></div>
       <div class="texts">
         ${this._config.name ? `<div class="sub">${esc(this._config.name)}</div>` : ""}
         <div class="title">${esc(view[1])}</div>
@@ -354,7 +356,7 @@ class AlarmeMaisonCard extends HTMLElement {
         const text = armed.includes(m.key) ? "Armé" : arming.includes(m.key) ? "Armement…" : n ? `${n} ouvert${n > 1 ? "s" : ""}` : "Prêt";
         return `<button class="mode ${active ? "on" : ""} ${picked ? "picked" : ""}" aria-pressed="${active || picked}"
           data-k="mode:${esc(m.key)}" ${this._busy ? "disabled" : ""}>
-          <ha-icon icon="${ICONS[m.key] || "mdi:shield"}"></ha-icon><span>${esc(m.name)}</span>
+          <ha-icon icon="${esc(m.icon || ICONS[m.key] || "mdi:shield-half-full")}"></ha-icon><span>${esc(m.name)}</span>
           <small>${text}</small></button>`;
       })
       .join("")}</div>`;
@@ -580,9 +582,8 @@ class AlarmeMaisonCard extends HTMLElement {
   }
 }
 
-if (!customElements.get("alarme-maison-card")) {
-  customElements.define("alarme-maison-card", AlarmeMaisonCard);
-  window.customCards = window.customCards || [];
+window.customCards = window.customCards || [];
+if (!window.customCards.some((card) => card.type === "alarme-maison-card")) {
   window.customCards.push({
     type: "alarme-maison-card",
     name: "Alarme Maison",
@@ -590,3 +591,15 @@ if (!customElements.get("alarme-maison-card")) {
     preview: true,
   });
 }
+
+// Home Assistant remplace le registre des éléments pendant son démarrage : une carte
+// enregistrée avant serait oubliée (« Erreur de configuration »). On attend donc qu'il
+// soit prêt, avec une limite pour les pages qui n'ont pas cet élément.
+Promise.race([
+  customElements.whenDefined("home-assistant"),
+  new Promise((resolve) => setTimeout(resolve, 10000)),
+]).then(() => {
+  if (!customElements.get("alarme-maison-card")) {
+    customElements.define("alarme-maison-card", AlarmeMaisonCard);
+  }
+});

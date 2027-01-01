@@ -9,6 +9,7 @@ arm:
       selector:
         select:
           multiple: true
+          custom_value: true
           translation_key: mode
           options:
             - armed_away
@@ -38,6 +39,7 @@ disarm:
       selector:
         select:
           multiple: true
+          custom_value: true
           translation_key: mode
           options:
             - armed_away

@@ -56,52 +56,59 @@
   },
   "config_subentries": {
     "mode": {
-      "entry_type": "Mode",
+      "entry_type": "Mode or zone",
       "initiate_flow": {
-        "user": "Add mode",
-        "reconfigure": "Edit mode"
+        "user": "Add mode or zone",
+        "reconfigure": "Edit"
       },
       "step": {
         "user": {
-          "title": "Add mode",
+          "title": "Add mode or zone",
           "data": {
-            "mode": "Mode type",
+            "mode": "Type",
             "name": "Display name",
             "immediate_sensors": "Instant sensors",
             "delayed_sensors": "Delayed sensors",
             "exit_delay": "Exit delay",
             "entry_delay": "Entry delay",
-            "ignore_open": "Arm even if something is open"
+            "ignore_open": "Arm even if something is open",
+            "icon": "Icon"
           },
           "data_description": {
-            "name": "Empty = name of the mode type.",
+            "name": "Required for a zone. Otherwise empty = name of the type.",
             "immediate_sensors": "Trigger the alarm at once.",
             "delayed_sensors": "Leave the entry delay to type the code: front door and motion sensors on the way to the keypad.",
-            "ignore_open": "It is ignored until closed. Otherwise arming is refused."
+            "ignore_open": "It is ignored until closed. Otherwise arming is refused.",
+            "icon": "Shown on the card. Optional.",
+            "mode": "Pick “Zone” to create as many as you like: garage, garden, workshop…"
           }
         },
         "reconfigure": {
-          "title": "Edit mode",
+          "title": "Edit",
           "data": {
             "name": "Display name",
             "immediate_sensors": "Instant sensors",
             "delayed_sensors": "Delayed sensors",
             "exit_delay": "Exit delay",
             "entry_delay": "Entry delay",
-            "ignore_open": "Arm even if something is open"
+            "ignore_open": "Arm even if something is open",
+            "icon": "Icon"
           },
           "data_description": {
             "name": "Empty = name of the mode type.",
             "immediate_sensors": "Trigger the alarm at once.",
             "delayed_sensors": "Leave the entry delay to type the code: front door and motion sensors on the way to the keypad.",
-            "ignore_open": "It is ignored until closed. Otherwise arming is refused."
+            "ignore_open": "It is ignored until closed. Otherwise arming is refused.",
+            "icon": "Shown on the card. Optional."
           }
         }
       },
       "error": {
         "mode_exists": "This mode already exists.",
         "sensor_twice": "A sensor cannot be both instant and delayed.",
-        "no_sensor": "Select at least one sensor."
+        "no_sensor": "Select at least one sensor.",
+        "name_required": "Give the zone a name.",
+        "name_exists": "This name is already used."
       }
     },
     "code": {
@@ -162,7 +169,7 @@
           "data": {
             "name": "Name",
             "events": "When",
-            "modes": "Only in these modes",
+            "modes": "Only for these modes or zones",
             "actions": "Actions"
           },
           "data_description": {
@@ -175,7 +182,7 @@
           "data": {
             "name": "Name",
             "events": "When",
-            "modes": "Only in these modes",
+            "modes": "Only for these modes or zones",
             "actions": "Actions"
           },
           "data_description": {
@@ -231,7 +238,8 @@
         "armed_home": "Home",
         "armed_night": "Night",
         "armed_vacation": "Vacation",
-        "armed_custom_bypass": "Custom"
+        "armed_custom_bypass": "Custom",
+        "zone": "Zone"
       }
     },
     "event": {
@@ -256,8 +264,8 @@
       "description": "Arms one or more modes, optionally ignoring open sensors.",
       "fields": {
         "mode": {
-          "name": "Modes",
-          "description": "Modes to arm."
+          "name": "Modes or zones",
+          "description": "Modes to arm. For a zone, type its key, such as zone_garage."
         },
         "code": {
           "name": "Code",
@@ -292,8 +300,8 @@
       "description": "Disarms everything, or only some modes.",
       "fields": {
         "mode": {
-          "name": "Modes",
-          "description": "Modes to disarm. Empty = all."
+          "name": "Modes or zones",
+          "description": "Modes to disarm. Empty = all. For a zone, type its key, such as zone_garage."
         },
         "code": {
           "name": "Code",

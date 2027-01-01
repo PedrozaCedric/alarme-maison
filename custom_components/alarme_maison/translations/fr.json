@@ -56,52 +56,59 @@
   },
   "config_subentries": {
     "mode": {
-      "entry_type": "Mode",
+      "entry_type": "Mode ou zone",
       "initiate_flow": {
-        "user": "Ajouter un mode",
-        "reconfigure": "Modifier le mode"
+        "user": "Ajouter un mode ou une zone",
+        "reconfigure": "Modifier"
       },
       "step": {
         "user": {
-          "title": "Ajouter un mode",
+          "title": "Ajouter un mode ou une zone",
           "data": {
-            "mode": "Type de mode",
+            "mode": "Type",
             "name": "Nom affiché",
             "immediate_sensors": "Capteurs immédiats",
             "delayed_sensors": "Capteurs temporisés",
             "exit_delay": "Délai de sortie",
             "entry_delay": "Délai d'entrée",
-            "ignore_open": "Armer même si une ouverture n'est pas fermée"
+            "ignore_open": "Armer même si une ouverture n'est pas fermée",
+            "icon": "Icône"
           },
           "data_description": {
-            "name": "Vide = nom du type de mode.",
+            "name": "Obligatoire pour une zone. Sinon, vide = nom du type.",
             "immediate_sensors": "Déclenchent l'alarme tout de suite.",
             "delayed_sensors": "Laissent le délai d'entrée pour taper le code : porte d'entrée et détecteurs du passage jusqu'au clavier.",
-            "ignore_open": "L'ouverture est ignorée jusqu'à sa fermeture. Sinon l'armement est refusé."
+            "ignore_open": "L'ouverture est ignorée jusqu'à sa fermeture. Sinon l'armement est refusé.",
+            "icon": "Affichée sur la carte. Facultatif.",
+            "mode": "Choisis « Zone » pour en créer autant que tu veux : garage, jardin, atelier…"
           }
         },
         "reconfigure": {
-          "title": "Modifier le mode",
+          "title": "Modifier",
           "data": {
             "name": "Nom affiché",
             "immediate_sensors": "Capteurs immédiats",
             "delayed_sensors": "Capteurs temporisés",
             "exit_delay": "Délai de sortie",
             "entry_delay": "Délai d'entrée",
-            "ignore_open": "Armer même si une ouverture n'est pas fermée"
+            "ignore_open": "Armer même si une ouverture n'est pas fermée",
+            "icon": "Icône"
           },
           "data_description": {
             "name": "Vide = nom du type de mode.",
             "immediate_sensors": "Déclenchent l'alarme tout de suite.",
             "delayed_sensors": "Laissent le délai d'entrée pour taper le code : porte d'entrée et détecteurs du passage jusqu'au clavier.",
-            "ignore_open": "L'ouverture est ignorée jusqu'à sa fermeture. Sinon l'armement est refusé."
+            "ignore_open": "L'ouverture est ignorée jusqu'à sa fermeture. Sinon l'armement est refusé.",
+            "icon": "Affichée sur la carte. Facultatif."
           }
         }
       },
       "error": {
         "mode_exists": "Ce mode existe déjà.",
         "sensor_twice": "Un capteur ne peut pas être immédiat et temporisé.",
-        "no_sensor": "Choisis au moins un capteur."
+        "no_sensor": "Choisis au moins un capteur.",
+        "name_required": "Donne un nom à la zone.",
+        "name_exists": "Ce nom est déjà utilisé."
       }
     },
     "code": {
@@ -162,7 +169,7 @@
           "data": {
             "name": "Nom",
             "events": "Quand",
-            "modes": "Seulement dans ces modes",
+            "modes": "Seulement pour ces modes ou zones",
             "actions": "Actions"
           },
           "data_description": {
@@ -175,7 +182,7 @@
           "data": {
             "name": "Nom",
             "events": "Quand",
-            "modes": "Seulement dans ces modes",
+            "modes": "Seulement pour ces modes ou zones",
             "actions": "Actions"
           },
           "data_description": {
@@ -231,7 +238,8 @@
         "armed_home": "Présent",
         "armed_night": "Nuit",
         "armed_vacation": "Vacances",
-        "armed_custom_bypass": "Personnalisé"
+        "armed_custom_bypass": "Personnalisé",
+        "zone": "Zone"
       }
     },
     "event": {
@@ -256,8 +264,8 @@
       "description": "Arme un ou plusieurs modes, avec la possibilité d'ignorer les ouvertures.",
       "fields": {
         "mode": {
-          "name": "Modes",
-          "description": "Modes à armer."
+          "name": "Modes ou zones",
+          "description": "Modes à armer. Pour une zone, taper sa clé, par exemple zone_garage."
         },
         "code": {
           "name": "Code",
@@ -292,8 +300,8 @@
       "description": "Désarme tout, ou seulement certains modes.",
       "fields": {
         "mode": {
-          "name": "Modes",
-          "description": "Modes à désarmer. Vide = tout."
+          "name": "Modes ou zones",
+          "description": "Modes à désarmer. Vide = tout. Pour une zone, taper sa clé, par exemple zone_garage."
         },
         "code": {
           "name": "Code",

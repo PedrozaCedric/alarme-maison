@@ -51,6 +51,7 @@ from .const import (
     CONF_EVENTS,
     CONF_EXIT_DELAY,
     CONF_HASH,
+    CONF_ICON,
     CONF_IGNORE_OPEN,
     CONF_IMMEDIATE,
     CONF_MODE,
@@ -126,6 +127,7 @@ class Mode:
     exit_delay: int
     entry_delay: int
     ignore_open: bool
+    icon: str | None = None
 
     @property
     def sensors(self) -> list[str]:
@@ -269,6 +271,7 @@ class AlarmManager:
                     exit_delay=int(data.get(CONF_EXIT_DELAY, 0)),
                     entry_delay=int(data.get(CONF_ENTRY_DELAY, 0)),
                     ignore_open=bool(data.get(CONF_IGNORE_OPEN, False)),
+                    icon=data.get(CONF_ICON),
                 )
             elif sub.subentry_type == SUB_CODE:
                 user_id = data.get(CONF_USER)
@@ -308,7 +311,9 @@ class AlarmManager:
                         ),
                     )
                 )
-        self.modes = {key: self.modes[key] for key in MODES if key in self.modes}
+        # Les modes standard d'abord, puis les zones dans l'ordre de création.
+        order = [*MODES, *(key for key in self.modes if key not in MODES)]
+        self.modes = {key: self.modes[key] for key in order if key in self.modes}
         options = self.entry.options
         if options.get(CONF_PHONE, True):
             # Qui possède un code sous contrainte peut être la victime : son
@@ -430,7 +435,10 @@ class AlarmManager:
     def ha_state(self) -> str:
         """État au format alarm_control_panel."""
         if self.state.phase == ARMED:
-            return next(key for key in PRIORITY if key in self.state.modes)
+            # Home Assistant ne connaît pas les zones : « personnalisé » pour lui.
+            return next(
+                (key for key in PRIORITY if key in self.state.modes), PRIORITY[-1]
+            )
         return self.state.phase
 
     def _is_open(self, entity_id: str) -> bool:

@@ -19,6 +19,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.script import async_validate_actions_config
+from homeassistant.util import slugify
 
 from .codes import hash_code, verify_code
 from .const import (
@@ -39,6 +40,7 @@ from .const import (
     CONF_EVENTS,
     CONF_EXIT_DELAY,
     CONF_HASH,
+    CONF_ICON,
     CONF_IGNORE_OPEN,
     CONF_IMMEDIATE,
     CONF_MODE,
@@ -59,6 +61,7 @@ from .const import (
     SUB_CAMERA,
     SUB_CODE,
     SUB_MODE,
+    ZONE,
 )
 
 SENSORS = selector.EntitySelector(
@@ -271,11 +274,12 @@ class ModeFlow(_Flow):
         fields: dict[Any, Any] = {}
         if current is None:
             used = {sub.data[CONF_MODE] for sub in self._siblings(None)}
-            free = [key for key in MODES if key not in used] or list(MODES)
-            fields[vol.Required(CONF_MODE, default=free[0])] = _select(free, "mode")
+            free = [*(key for key in MODES if key not in used), ZONE]
+            fields[vol.Required(CONF_MODE, default=ZONE if used else free[0])] = _select(free, "mode")
         fields.update(
             {
                 vol.Optional(CONF_NAME): TEXT,
+                vol.Optional(CONF_ICON): selector.IconSelector(),
                 vol.Optional(CONF_IMMEDIATE, default=[]): SENSORS,
                 vol.Optional(CONF_DELAYED, default=[]): SENSORS,
                 vol.Required(CONF_EXIT_DELAY, default=30): _seconds(600),
@@ -289,13 +293,28 @@ class ModeFlow(_Flow):
         data = dict(values)
         name = (data.pop(CONF_NAME, None) or "").strip()
         key = data[CONF_MODE] = current.data[CONF_MODE] if current else data[CONF_MODE]
-        if any(sub.data[CONF_MODE] == key for sub in self._siblings(current)):
+        others = self._siblings(current)
+        taken = {sub.data[CONF_MODE] for sub in others}
+        if key == ZONE:
+            if not name:
+                errors[CONF_NAME] = "name_required"
+            # Gardée telle quelle si la zone est renommée, pour les automatisations.
+            base = key = f"{ZONE}_{slugify(name)}"
+            number = 2
+            while key in taken:
+                key = f"{base}_{number}"
+                number += 1
+            data[CONF_MODE] = key
+        elif key in taken:
             errors[CONF_MODE] = "mode_exists"
+        name = name or MODES.get(key) or (current.title if current else "")
+        if name.lower() in {sub.title.lower() for sub in others}:
+            errors[CONF_NAME] = "name_exists"
         if set(data.get(CONF_IMMEDIATE, [])) & set(data.get(CONF_DELAYED, [])):
             errors[CONF_DELAYED] = "sensor_twice"
         if not data.get(CONF_IMMEDIATE) and not data.get(CONF_DELAYED):
             errors["base"] = "no_sensor"
-        return name or MODES[key], data
+        return name, data
 
 
 class CodeFlow(_Flow):
@@ -402,16 +421,39 @@ class ActionFlow(_Flow):
     """Une action lancée sur un ou plusieurs événements."""
 
     async def _schema(self, current: ConfigSubentry | None) -> vol.Schema:
-        return vol.Schema(
-            {
-                vol.Required(CONF_NAME): TEXT,
-                vol.Required(CONF_EVENTS): _select(EVENTS, "event", multiple=True),
-                vol.Optional(CONF_MODES, default=[]): _select(
-                    list(MODES), "mode", multiple=True
-                ),
-                vol.Required(CONF_ACTIONS): selector.ActionSelector(),
-            }
-        )
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_NAME): TEXT,
+            vol.Required(CONF_EVENTS): _select(EVENTS, "event", multiple=True),
+        }
+        if modes := self._modes():
+            fields[vol.Optional(CONF_MODES, default=[])] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=key, label=name)
+                        for key, name in modes.items()
+                    ],
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            )
+        fields[vol.Required(CONF_ACTIONS)] = selector.ActionSelector()
+        return vol.Schema(fields)
+
+    def _modes(self) -> dict[str, str]:
+        """Modes et zones configurés."""
+        return {
+            sub.data[CONF_MODE]: sub.title
+            for sub in self._get_entry().subentries.values()
+            if sub.subentry_type == SUB_MODE
+        }
+
+    def _suggest(self, values):
+        # Un mode supprimé ne doit pas bloquer le formulaire.
+        modes = self._modes()
+        return {
+            **values,
+            CONF_MODES: [key for key in values.get(CONF_MODES, []) if key in modes],
+        }
 
     async def _convert(self, current, values, errors):
         data = dict(values)

@@ -10,7 +10,7 @@ une carte avec clavier.
    `https://github.com/PedrozaCedric/alarme-maison`, type **Intégration**.
 2. Ouvrir **Alarme Maison** dans HACS → Télécharger, puis redémarrer Home Assistant.
 3. Paramètres → Appareils et services → Ajouter une intégration → **Alarme Maison**.
-4. Sur la page de l'intégration : **Ajouter un mode**, **un code**, **une action**.
+4. Sur la page de l'intégration : **Ajouter un mode ou une zone**, **un code**, **une action**.
 5. Tableau de bord → Ajouter une carte → **Alarme Maison** (rien à déclarer dans
    les ressources).
 
@@ -35,6 +35,17 @@ entity: alarm_control_panel.alarme_maison
 - Les ouvertures temporisées sont contrôlées à la fin du délai de sortie.
 - Les détecteurs de mouvement ne bloquent jamais l'armement.
 - Un capteur qui ne répond pas est affiché sur la carte, mais ne bloque pas.
+
+## Zones
+
+**Ajouter un mode ou une zone** → type **Zone**, autant de fois que voulu : garage,
+jardin, atelier… Chaque zone a son nom, son icône, ses capteurs et ses délais, et
+s'arme seule ou avec d'autres, depuis la carte.
+
+Dans une automatisation, une zone se désigne par sa clé : `zone_` suivi du nom donné à
+la création (`zone_garage`, `zone_abri_de_jardin`). Elle ne change pas si la zone est
+renommée, et figure dans l'attribut `modes` de l'entité. Pour Home Assistant, une alarme
+dont seules des zones sont armées est dans l'état « Personnalisé ».
 
 ## Plusieurs modes à la fois
 
